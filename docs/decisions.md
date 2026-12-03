@@ -1,0 +1,78 @@
+# Decision log
+
+Decisions that depart from, or settle an open point in, the project primer.
+Newest last. Each entry says who decided and why, so it can be revisited.
+
+## D1. Committee sizes (owner, 2026-12-03)
+
+- Public ledger (M0 to M4): `n = 3f + 1`. Development `n = 4`, target `n = 7`.
+- Private layer (M5 onward): `n = 4f + 1`. Development `n = 5`, target `n = 9`.
+
+Why: consensus is specified for partial synchrony, but BGW-style sharing and
+MPC are synchronous protocols. Under delay, a slow honest validator is treated
+as faulty and the complaint step publishes its share, so privacy would depend
+on timing. Perfectly secure sharing that tolerates delay needs `n >= 4f + 1`.
+With `4f + 1` validators, `3f + 1` shares can be awaited and `f` wrong ones
+among them corrected.
+
+## D2. Static corruption in v1 (owner, 2026-12-03)
+
+The mobile adversary is out of scope for v1. The model is: at most `f`
+validators are ever compromised between full re-key ceremonies.
+
+Why: a compromised validator's unused pads with every peer and client are
+known to the attacker, and refreshing Shamir shares does not change that.
+Recovering such a validator means physically re-keying it with everyone.
+Share refresh stays as hygiene; it is not a recovery mechanism.
+
+## D3. Fields (proposed and implemented, not yet confirmed by the owner)
+
+- Authentication: GF(2^127 - 1).
+- Sharing and MPC: GF(2^61 - 1), amounts limited to 56 bits.
+
+Why: Mersenne primes give simple branch-free reduction without carry-less
+multiply hardware. The smaller MPC field halves pad use per multiplication,
+and perfect-security protocols lose nothing from it. Any statistical check
+added later must account for the 2^-61 soundness per repetition.
+
+## D4. MAC definition (implemented)
+
+`hash_k(m) = b_1 k^L + ... + b_L k`, with `b_1` the byte length and the rest
+15-byte chunks. No `k^0` term: with one, shifting that block and the tag
+together forges with certainty. The primer's formula left the lower index
+open.
+
+## D5. Channel behaviour (implemented)
+
+- Sequence numbers strictly increase; there is no reorder window. A reordering
+  adversary can also drop, so nothing is lost, and the receiver keeps no
+  window state.
+- Failed verifications never close a channel. They are counted, and past a
+  threshold (default 2^40) the receiver asks for a hash-key rotation. This
+  replaces the primer's "fail closed on MAC failures above threshold", which
+  would let any network attacker cut a link by injecting garbage.
+- Stored keys and masks are never zero, so an erased slot cannot pass for key
+  material. Cost: each mask is 2^-127 from uniform.
+- A restarting sender skips one extra chunk of sequence numbers so that it
+  lands beyond its receiver's durable ceiling. Both ends must use the same
+  `seq_chunk`.
+
+## D6. Test randomness is isolated by the crate graph (implemented)
+
+The deterministic RNG lives in `itl-testkit`, which release crates may name
+only under `[dev-dependencies]`. `ci/check-release-graph.sh` enforces it, and
+also rejects any dependency not on its allowlist. A cargo feature flag cannot
+give this guarantee, because features can be enabled in release builds.
+
+## Open
+
+- Consensus protocol. Leaning TetraBFT (constant storage, TLA+ specification,
+  chained variant) pending a read of the full papers, including the 2026
+  successors from the same authors.
+- Replacing digests with pairwise keyed fingerprints for block and state
+  agreement. Needed from M3.
+- Client inputs through validator-generated masks instead of client-dealt VSS.
+  Needed from M5.
+- Storage medium for pads. Overwriting does not erase on flash or on
+  copy-on-write file systems; production pads need media that write in place.
+- Authorization quorum `q`, receipt threshold, epoch length, key delivery.

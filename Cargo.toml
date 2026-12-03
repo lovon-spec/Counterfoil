@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/primitives", "crates/pad", "crates/sim", "crates/testkit"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+itl-primitives = { path = "crates/primitives" }
+itl-pad = { path = "crates/pad" }
+itl-sim = { path = "crates/sim" }
+itl-testkit = { path = "crates/testkit" }
+
+# Tests enumerate whole key spaces of small fields; keep overflow checks on
+# but let the optimizer run.
+[profile.test]
+opt-level = 2
+
+[profile.dev]
+opt-level = 1

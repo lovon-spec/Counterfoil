@@ -1,0 +1,12 @@
+[package]
+name = "itl-pad"
+description = "Pad store with write-ahead cursors and the OTP + Wegman-Carter channel built on it"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+itl-primitives.workspace = true
+
+[dev-dependencies]
+itl-testkit.workspace = true

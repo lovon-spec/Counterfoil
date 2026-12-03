@@ -1,0 +1,9 @@
+[package]
+name = "itl-primitives"
+description = "Information-theoretic primitives: fields, one-time pad, Wegman-Carter MAC, Shamir sharing, entropy conditioning"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+itl-testkit.workspace = true
