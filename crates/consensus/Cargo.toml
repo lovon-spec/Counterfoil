@@ -1,0 +1,13 @@
+[package]
+name = "itl-consensus"
+description = "Signature-free BFT consensus: Simple-IT rounds over fingerprint-based reliable broadcast"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+itl-primitives.workspace = true
+
+[dev-dependencies]
+itl-sim.workspace = true
+itl-testkit.workspace = true

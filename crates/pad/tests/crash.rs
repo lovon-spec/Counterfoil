@@ -254,7 +254,12 @@ fn kill_nine_never_reuses_pad() {
     let mut enc_high_water = 0u64;
     let mut grants = 0u64;
     let mut productive_runs = 0;
-    for _ in 0..25 {
+    // Under load a child may be killed before it gets going, so keep trying
+    // until enough runs have made progress.
+    for attempt in 0..200 {
+        if attempt >= 25 && productive_runs >= 5 && grants > 100 {
+            break;
+        }
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "kill9_worker", "--nocapture", "--test-threads", "1"])
             .env(WORKER_ENV, &dir)

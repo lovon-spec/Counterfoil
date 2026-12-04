@@ -64,13 +64,33 @@ only under `[dev-dependencies]`. `ci/check-release-graph.sh` enforces it, and
 also rejects any dependency not on its allowlist. A cargo feature flag cannot
 give this guarantee, because features can be enabled in release builds.
 
+## D7. Scope of v1 (owner, 2026-12-03)
+
+v1 is the public ledger (M0 to M4) plus public contracts. The private layer
+(Shamir-shared state, MPC) comes later. The MPC field stays GF(2^61 - 1) for
+now and is revisited at the start of M5.
+
+## D8. Economics (owner, 2026-12-03)
+
+A native unit, with transaction fees paid to validators, designed into M4. A
+wrapped-token bridge is a later module.
+
+## D9. Consensus protocol (proposed and implemented, 2026-12-03)
+
+Simple-IT (arXiv 2606.14404), non-speculative, over Bracha reliable broadcast
+with pairwise fingerprints in place of digests. The comparison with TetraBFT
+and Generic Simplex / 1/3-VA, the protocol, and the fingerprint argument are
+in `docs/consensus.md`; the safety properties are model-checked in `spec/`.
+
+Why: its consensus messages name rounds, never content, so the absence of a
+collision-resistant hash is confined to reliable broadcast. It costs one
+message delay over the optimum, which is not this system's bottleneck.
+
 ## Open
 
-- Consensus protocol. Leaning TetraBFT (constant storage, TLA+ specification,
-  chained variant) pending a read of the full papers, including the 2026
-  successors from the same authors.
-- Replacing digests with pairwise keyed fingerprints for block and state
-  agreement. Needed from M3.
+- Consensus over a real network: acknowledged delivery or resending, where
+  fingerprint keys live in the pad, checkpoints and catch-up. See the open
+  points in `docs/consensus.md`.
 - Client inputs through validator-generated masks instead of client-dealt VSS.
   Needed from M5.
 - Storage medium for pads. Overwriting does not erase on flash or on

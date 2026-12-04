@@ -12,8 +12,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-RELEASE_CRATES=(itl-primitives itl-pad)
-ALLOWED='^(itl-primitives|itl-pad) '
+RELEASE_CRATES=(itl-primitives itl-pad itl-consensus)
+ALLOWED='^(itl-primitives|itl-pad|itl-consensus) '
 
 status=0
 for crate in "${RELEASE_CRATES[@]}"; do
