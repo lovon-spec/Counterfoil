@@ -32,8 +32,10 @@ pub struct Config {
     pub n: usize,
     /// Byzantine parties tolerated. Requires `n >= 3f + 1`.
     pub f: usize,
-    /// Round timer, in the caller's time unit. Must exceed five times the
-    /// bound on message delay.
+    /// Round timer, in the caller's time unit. Must exceed seven times the
+    /// bound on message delay: three for a correct leader's broadcast and
+    /// four for a broadcast to reach everyone once one party has it, which
+    /// includes a pull.
     pub round_timeout: u64,
 }
 

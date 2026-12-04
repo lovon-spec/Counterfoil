@@ -29,8 +29,10 @@ Needs Java and `tla2tools.jar` (`brew install openjdk`, then download the jar
 from the tlaplus/tlaplus releases page into `~/.local/share/tla/`).
 
 Each configuration is listed with whether it is expected to pass. Two are
-negative controls with N = 3 and F = 1, which must fail, and one checks that
-the round-logic model can actually commit.
+negative controls, which must fail with a named violation: the round logic
+with a committee of three (N = 3, F = 1), and the broadcast with two
+Byzantine parties against thresholds built for one. A third checks that the
+round-logic model can actually commit.
 
 ## Results (2026-12-03, TLC 2.19)
 

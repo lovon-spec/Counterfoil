@@ -77,7 +77,13 @@ pub fn share<F: Field, R: EntropySource + ?Sized>(
     let mut coeffs = Vec::with_capacity(degree + 1);
     coeffs.push(secret);
     for _ in 0..degree {
-        coeffs.push(sample_field::<F, R>(rng)?);
+        match sample_field::<F, R>(rng) {
+            Ok(c) => coeffs.push(c),
+            Err(e) => {
+                wipe_slice(&mut coeffs, F::ZERO);
+                return Err(e.into());
+            }
+        }
     }
     let shares = (1..=n).map(|x| Share { x: x as u32, y: eval(&coeffs, F::from_u64(x as u64)) }).collect();
     wipe_slice(&mut coeffs, F::ZERO);
@@ -88,7 +94,7 @@ pub fn share<F: Field, R: EntropySource + ?Sized>(
 /// beyond the first `degree + 1` is checked against the polynomial, so a
 /// wrong share is detected, though not located.
 pub fn reconstruct<F: Field>(shares: &[Share<F>], degree: usize) -> Result<F, ShamirError> {
-    let points = to_points(shares, degree)?;
+    let mut points = to_points(shares, degree)?;
     let mut poly = interpolate(&points[..degree + 1]);
     let mut consistent = true;
     for &(x, y) in &points[degree + 1..] {
@@ -96,6 +102,7 @@ pub fn reconstruct<F: Field>(shares: &[Share<F>], degree: usize) -> Result<F, Sh
     }
     let secret = poly[0];
     wipe_slice(&mut poly, F::ZERO);
+    wipe_slice(&mut points, (F::ZERO, F::ZERO));
     if consistent {
         Ok(secret)
     } else {

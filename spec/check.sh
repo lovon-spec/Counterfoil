@@ -14,7 +14,7 @@ TLA_JAR=${TLA_JAR:-$HOME/.local/share/tla/tla2tools.jar}
 LIMIT=${LIMIT:-900}
 META=$(mktemp -d)
 status=0
-run() { # config, module, expectation (pass|fail)
+run() { # config, module, expectation (pass|fail), and for fail: the violation expected
   if [[ -n ${ONLY:-} && $1 != "$ONLY" ]]; then return; fi
   local log="$META/$1.log"
   # -deadlock: behaviours of these models end, which is not an error.
@@ -29,19 +29,19 @@ run() { # config, module, expectation (pass|fail)
   local states what mark
   states=$(grep -Eo '[0-9,]+ distinct states found' "$log" | tail -1)
   what=$(grep -Eo '(Invariant [A-Za-z]+ is violated|Temporal properties were violated|Error: [^.]*)' "$log" | head -1)
-  if [[ $result == "$3" ]]; then mark=ok; else mark=UNEXPECTED; status=1; fi
+  if [[ $result == "$3" && ( $3 == pass || $what == *"${4:-}"* ) ]]; then mark=ok; else mark=UNEXPECTED; status=1; fi
   printf '%-33s expected %-4s got %-7s %-10s %s %s\n' "$1" "$3" "$result" "$mark" "$states" "$what"
 }
 run ReliableNotification_4          ReliableNotification pass
 run ReliableNotification_7          ReliableNotification pass
 run FingerprintRBC_ByzLeader        FingerprintRBC pass
 run FingerprintRBC_CorrectLeader    FingerprintRBC pass
-run FingerprintRBC_TooManyByzantine FingerprintRBC fail   # negative control: two Byzantine, thresholds for one
+run FingerprintRBC_TooManyByzantine FingerprintRBC fail "Invariant Agreement is violated"   # negative control: two Byzantine, thresholds for one
 run SimpleIT_2_ByzFirst             SimpleITModels pass
 run SimpleIT_2_ByzSecond            SimpleITModels pass
 run SimpleIT_2_ByzNever             SimpleITModels pass
-run SimpleIT_3_TooFewParties        SimpleITModels fail   # negative control: n = 3, f = 1
-run SimpleIT_3_Reachability         SimpleITModels fail   # the model can commit its last round
+run SimpleIT_3_TooFewParties        SimpleITModels fail "Invariant NoCommitAndDisable is violated"   # negative control: n = 3, f = 1
+run SimpleIT_3_Reachability         SimpleITModels fail "Invariant NeverCommitsLastRound is violated"   # the model can commit its last round
 if [[ ${DEEP:-0} == 1 ]]; then      # three and four rounds: tens of millions of states and more
   run SimpleIT_3_ByzFirst           SimpleITModels pass
   run SimpleIT_3_ByzSecond          SimpleITModels pass

@@ -260,7 +260,7 @@ fn check_total_order(logs: &BTreeMap<NodeId, Vec<Delivered>>) -> Result<(), Stri
 fn good_case_commits_in_four_delays_and_proposes_every_three() {
     for (n, f) in [(4usize, 1usize), (7, 2)] {
         let delta = 10u64;
-        let cfg = Config { n, f, round_timeout: 60 };
+        let cfg = Config { n, f, round_timeout: 80 };
         let keys = pairwise_keys(n, &mut TestRng::new(1));
         let parties: Vec<Party> = (0..n).map(|i| honest(i, cfg, &keys, 3)).collect();
         let net = move |_: u64, _: NodeId, _: NodeId, _: &Wire, _: &mut TestRng| Fate::Deliver { delay: delta };
@@ -317,7 +317,7 @@ fn safety_and_liveness_with_byzantine_parties_under_partial_synchrony() {
         for run in 0..runs {
             let delta = rng.range(2, 20);
             let gst = rng.range(0, 3000);
-            let cfg = Config { n, f, round_timeout: 6 * delta };
+            let cfg = Config { n, f, round_timeout: 8 * delta };
             let keys = pairwise_keys(n, &mut rng);
 
             let mut ids: Vec<usize> = (0..n).collect();

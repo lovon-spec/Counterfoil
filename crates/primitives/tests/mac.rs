@@ -222,16 +222,19 @@ fn empirical_forgery_rate_matches_l_over_p() {
 
 #[test]
 fn blind_guessing_succeeds_at_rate_one_over_p() {
-    // Without seeing any tag for this mask, every guess is right with
-    // probability 1/p whatever the message.
+    // Without seeing any tag for this mask, a guess is right with
+    // probability 1/p whatever the message and whatever the guess. The
+    // guesses are fixed values, so a verifier that ignored the key or the
+    // mask would accept at a very different rate.
     let mut rng = TestRng::new(8);
     let trials = 2_000_000u64;
     let mut successes = 0u64;
-    for _ in 0..trials {
+    for i in 0..trials {
         let key = MacKey::new(F13::new(rng.below(P13)));
         let mask = F13::new(rng.below(P13));
         let msg = rng.next_u64().to_le_bytes();
-        if mac::verify(&key, mask, &msg, F13::new(rng.below(P13))) {
+        let guess = F13::new([0, 1, 4242][(i % 3) as usize]);
+        if mac::verify(&key, mask, &msg, guess) {
             successes += 1;
         }
     }

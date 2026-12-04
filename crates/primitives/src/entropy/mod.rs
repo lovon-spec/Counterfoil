@@ -13,7 +13,7 @@
 mod health;
 mod toeplitz;
 
-pub use health::{HealthConfig, HealthFailure, HealthMonitor, HealthTested};
+pub use health::{HealthConfig, HealthFailure, HealthMonitor, HealthTested, DEFAULT_ALPHA_LOG2};
 pub use toeplitz::{ExtractedSource, ExtractorError, Toeplitz};
 
 use crate::field::Field;

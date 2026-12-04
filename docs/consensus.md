@@ -11,7 +11,7 @@ authenticated channels and partial synchrony, and send O(n^2) messages per view.
 | | TetraBFT | Simple-IT (Bracha) | Generic Simplex + 1/3-VA |
 |---|---|---|---|
 | Good-case commit | 5 delays | 4 delays | 3 delays (optimal) |
-| View timeout | 9Δ | 5Δ | 7Δ (6Δ variant) |
+| View timeout | 9Δ | 5Δ in the paper, 7Δ here | 7Δ (6Δ variant) |
 | What votes name | values | round numbers only | values, in four message types |
 | Blocks per view | one decided | at most one deliverable | several may be prepared |
 | Multi-shot protocol | informal sketch | fully specified | fully specified |
@@ -50,7 +50,7 @@ block, set when reliable broadcast delivers), `safe[r]`, `disabled[r]`,
 strictly between `r'` and `r` is disabled. `safe[0]` is true.
 
 1. **Enter round r.** Set `curr = r`, clear `voted` and `timed_out`, start the
-   round timer (`5Δ`). If leader, propose.
+   round timer (more than `7Δ`, see Timing below). If leader, propose.
 2. **Propose.** Take the highest `r'` with `SafeParent(curr, r')`, pick a
    block, and reliably broadcast `(curr, r', block)`.
 3. **Mark safe.** When `proposal[r] = (r', b)` and `SafeParent(r, r')`, set
@@ -105,10 +105,13 @@ each party count.
    to each `k`.
 4. When some `c` in `known` has `2f + 1` supporting Readies: deliver `c`.
 5. **Pull.** When `f + 1` Readies support nothing in `known`: send `Pull(r)`
-   to each of their senders not yet asked.
+   to `f + 1` of their senders. That is enough: one of them is correct, and
+   all correct parties send Ready for the same content.
 6. On `Pull(r)` from `k`, having sent a Ready for `c`: send `Content(r, c)`.
-7. On `Content(r, c)` from `i`: if `i`'s Ready supports `c`, add `c` to
-   `known`.
+7. On the first `Content(r, c)` from a pulled party `i`: if `i`'s Ready
+   supports `c`, add `c` to `known`. Later answers from `i` are ignored; `i`
+   knows the pair's key and could otherwise supply any number of contents
+   under one fingerprint.
 
 Rule 5 exists because a Byzantine leader can withhold the content from some
 parties. If any correct party delivers, `f + 1` correct parties sent Ready, so
@@ -122,13 +125,23 @@ so for two different contents it chooses, their fingerprints under `k_ij`
 collide with probability at most `L / p`, where `L` is the block count of the
 longer content. Each failed attempt rules out at most `L` keys, exactly as
 with forgeries against the MAC. Fingerprints travel in encrypted frames, so
-the network learns nothing about `k_ij` from them. Mismatches are counted per
-pair and the key is rotated past a threshold, as for MAC failures.
+the network learns nothing about `k_ij` from them. Counting mismatches per
+pair and rotating the key past a threshold, as for MAC failures, is not
+implemented yet. Note that an equivocating leader can cause mismatches
+between correct pairs at will, so the count bounds the adversary's attempts;
+it is not evidence against either end of the pair.
 
 **Pad cost.** Echo and Ready each carry 16 bytes, encrypted: 16 bytes of
 encryption pad plus the frame's 16-byte mask. Commit, Raise and Accept carry
 only a round number. The block travels once from the leader to each party,
-and again only on a pull.
+and again on a pull: up to `f + 1` extra copies for a party whose Init is
+withheld, or merely arrives after `f + 1` Readies.
+
+**Timing.** Plain Bracha broadcast reaches everyone two delays after the
+first correct delivery. With a pull it takes four (Ready, Pull, Content,
+Ready). The paper's round timer of `(3 + 2)Δ` therefore becomes `(3 + 4)Δ`:
+it must exceed `7Δ`, or a correct leader's block can be orphaned after a
+Byzantine leader withholds content from some parties.
 
 ## Formal model
 
@@ -184,11 +197,16 @@ equivocating with and without withholding, or sending random protocol
 messages), random GST and delays: total order held in every run, and every
 correct party delivered blocks from correct leaders within 30 round timeouts
 of GST. With one Byzantine party too many, the same checker reports a split
-log in every run.
+log in every run. `tests/adversarial.rs` adds scripted attacks found in
+review: withholding content so that others must pull, sending Ready to one
+party only, flooding future rounds, and answering a pull more than once.
 
 ## Open points
 
-- **State growth and catch-up.** Every round's broadcast and notification
+- **State growth and catch-up.** Messages for rounds more than 4096 beyond
+  the current one are ignored, which bounds what a Byzantine party can make
+  a correct one store, but a correct party that falls further behind loses
+  messages it needs. Every round's broadcast and notification
   stay active forever in the paper. A deployment needs checkpoints: a party
   that learns a committed prefix from `f + 1` peers can drop older rounds, and
   a lagging party must be able to jump forward instead of replaying them.
@@ -197,4 +215,7 @@ log in every run.
   network version needs acknowledged delivery or periodic resending of each
   round's standing messages.
 - **Fingerprint keys** need a place in pad provisioning and a rotation path.
-- **Block validity** is not checked in M3; blocks are opaque bytes.
+- **Block validity** is not checked in M3; blocks are opaque bytes. A
+  Byzantine leader can propose a block that was already delivered and it is
+  delivered again; the paper skips repeats, which needs a record of every
+  delivered block. Removing duplicates is left to execution (M4).

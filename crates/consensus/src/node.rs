@@ -4,6 +4,13 @@
 use crate::{Config, Fingerprint, Fingerprinter, Msg, Output, PartyId, Proposal, Round};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// Messages for rounds more than this far beyond the current round are
+/// ignored. Without a limit, one Byzantine party could make a correct party
+/// keep state for any number of rounds. The price: a correct party that
+/// falls further behind than this loses messages it would need, and has to
+/// catch up by state transfer, which does not exist yet.
+const ROUND_WINDOW: Round = 4096;
+
 #[derive(Default)]
 struct RoundState {
     // --- reliable broadcast of the proposal ---
@@ -18,6 +25,8 @@ struct RoundState {
     echo: BTreeMap<PartyId, Fingerprint>,
     ready: BTreeMap<PartyId, Fingerprint>,
     pulled: BTreeSet<PartyId>,
+    /// Pulled parties whose one answer has been received.
+    answered: BTreeSet<PartyId>,
     served: BTreeSet<PartyId>,
     /// The proposal reliable broadcast delivered.
     proposal: Option<Proposal>,
@@ -42,6 +51,9 @@ pub struct Node<F: Fingerprinter> {
     rounds: BTreeMap<Round, RoundState>,
     /// The last round whose chain has been delivered; 0 is genesis.
     last_output: Round,
+    /// Rounds above `last_output` whose proposal has been delivered. Only
+    /// these can become safe or be delivered, so only these are scanned.
+    open: BTreeSet<Round>,
     /// Blocks submitted here and not yet seen in the delivered log.
     pending: VecDeque<Vec<u8>>,
     /// Rounds whose broadcast or notification state changed.
@@ -62,6 +74,7 @@ fn encode(round: Round, proposal: &Proposal) -> Vec<u8> {
 impl<F: Fingerprinter> Node<F> {
     pub fn new(me: PartyId, cfg: Config, fp: F) -> Self {
         assert!(cfg.n >= 3 * cfg.f + 1, "consensus needs n >= 3f + 1");
+        assert!(cfg.n > 1, "a committee of one has nobody to agree with");
         assert!((me as usize) < cfg.n);
         Self {
             me,
@@ -70,6 +83,7 @@ impl<F: Fingerprinter> Node<F> {
             curr: 0,
             rounds: BTreeMap::new(),
             last_output: 0,
+            open: BTreeSet::new(),
             pending: VecDeque::new(),
             dirty: BTreeSet::new(),
             out: Vec::new(),
@@ -86,6 +100,16 @@ impl<F: Fingerprinter> Node<F> {
     /// parties; if it does, the party stops delivering.
     pub fn is_consistent(&self) -> bool {
         self.consistent
+    }
+
+    /// Number of rounds this party holds state for.
+    pub fn tracked_rounds(&self) -> usize {
+        self.rounds.len()
+    }
+
+    /// Number of proposals this party holds for `round`.
+    pub fn known_proposals(&self, round: Round) -> usize {
+        self.rounds.get(&round).map_or(0, |rs| rs.known.len())
     }
 
     /// Queue a block to propose when this party next leads a round.
@@ -123,6 +147,9 @@ impl<F: Fingerprinter> Node<F> {
         if from as usize >= self.cfg.n || from == self.me || round == 0 {
             return Vec::new();
         }
+        if round > self.curr.saturating_add(ROUND_WINDOW) {
+            return Vec::new();
+        }
         let leader = self.cfg.leader(round);
         match msg {
             Msg::Init { proposal, .. } => {
@@ -153,9 +180,11 @@ impl<F: Fingerprinter> Node<F> {
             }
             Msg::Content { proposal, .. } => {
                 // RBC rule 7: accept content only if it is what the sender's
-                // own Ready vouched for.
+                // own Ready vouched for, and only one answer per pull. The
+                // sender knows the pair's key and could otherwise supply any
+                // number of contents under one fingerprint.
                 let rs = self.rounds.entry(round).or_default();
-                if rs.pulled.contains(&from) && proposal.parent < round {
+                if rs.pulled.contains(&from) && rs.answered.insert(from) && proposal.parent < round {
                     if let Some(&claimed) = rs.ready.get(&from) {
                         if self.fp.fingerprint(from, &encode(round, &proposal)) == claimed {
                             self.add_known(round, proposal);
@@ -225,6 +254,7 @@ impl<F: Fingerprinter> Node<F> {
         let support = |votes: &BTreeMap<PartyId, Fingerprint>, fps: &[Fingerprint]| {
             votes.iter().filter(|(k, fp)| fps[**k as usize] == **fp).count()
         };
+        let mut delivered_now = false;
         for idx in 0..rs.known.len() {
             let echoes = support(&rs.echo, &rs.fps[idx]) + usize::from(rs.my_echo == Some(idx));
             let readies = support(&rs.ready, &rs.fps[idx]) + usize::from(rs.my_ready == Some(idx));
@@ -238,6 +268,7 @@ impl<F: Fingerprinter> Node<F> {
             let readies = support(&rs.ready, &rs.fps[idx]) + usize::from(rs.my_ready == Some(idx));
             if rs.proposal.is_none() && readies >= 2 * cfg.f + 1 {
                 rs.proposal = Some(rs.known[idx].clone());
+                delivered_now = true;
             }
         }
         if rs.proposal.is_none() {
@@ -247,13 +278,21 @@ impl<F: Fingerprinter> Node<F> {
                 .filter(|(k, fp)| !rs.fps.iter().any(|fps| fps[**k as usize] == **fp))
                 .map(|(k, _)| *k)
                 .collect();
+            // Any f + 1 senders include a correct one, and all correct
+            // parties send Ready for the same content, so f + 1 pulls suffice.
             if unmatched.len() >= cfg.f + 1 {
                 for to in unmatched {
+                    if rs.pulled.len() > cfg.f {
+                        break;
+                    }
                     if rs.pulled.insert(to) {
                         self.out.push(Output::Send { to, msg: Msg::Pull { round } });
                     }
                 }
             }
+        }
+        if delivered_now && round > self.last_output {
+            self.open.insert(round);
         }
     }
 
@@ -299,10 +338,12 @@ impl<F: Fingerprinter> Node<F> {
             // Rule 3: mark rounds safe. Rounds at or below the delivered
             // log cannot matter any more.
             let candidates: Vec<(Round, Round)> = self
-                .rounds
-                .range(self.last_output + 1..)
-                .filter(|(_, rs)| !rs.safe)
-                .filter_map(|(r, rs)| rs.proposal.as_ref().map(|p| (*r, p.parent)))
+                .open
+                .iter()
+                .filter_map(|r| {
+                    let rs = self.rounds.get(r).filter(|rs| !rs.safe)?;
+                    rs.proposal.as_ref().map(|p| (*r, p.parent))
+                })
                 .collect();
             for (round, parent) in candidates {
                 if self.safe_parent(round, parent) {
@@ -377,13 +418,8 @@ impl<F: Fingerprinter> Node<F> {
         if !self.consistent {
             return;
         }
-        let Some(tip) = self
-            .rounds
-            .range(self.last_output + 1..)
-            .filter(|(_, rs)| rs.committed && rs.safe)
-            .map(|(r, _)| *r)
-            .next_back()
-        else {
+        let ready = |r: &Round| self.rounds.get(r).is_some_and(|rs| rs.committed && rs.safe);
+        let Some(tip) = self.open.iter().rev().copied().find(ready) else {
             return;
         };
         let mut chain = Vec::new();
@@ -405,5 +441,6 @@ impl<F: Fingerprinter> Node<F> {
             }
         }
         self.last_output = tip;
+        self.open = self.open.split_off(&(tip + 1));
     }
 }
