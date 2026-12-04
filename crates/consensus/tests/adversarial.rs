@@ -31,7 +31,6 @@ type Delivered = (Round, Vec<u8>);
 type Party = Box<dyn Node<Wire, Delivered>>;
 
 #[allow(clippy::needless_range_loop)]
-#[allow(clippy::needless_range_loop)]
 fn pairwise_keys(n: usize, rng: &mut TestRng) -> Vec<Vec<Fp127>> {
     let mut keys = vec![vec![Fp127::new(0); n]; n];
     for i in 0..n {
@@ -199,6 +198,7 @@ fn a_round_timer_below_seven_delays_orphans_a_correct_leaders_block() {
 /// n = 4, f = 1. Byzantine leader 0 gives the round-1 content to parties 1
 /// and 2, echoes it to party 1 only and sends Ready to party 1 only.
 #[test]
+#[allow(clippy::needless_range_loop)]
 fn a_leader_that_sends_ready_to_one_party_cannot_stall_the_rest() {
     let (n, f) = (4usize, 1usize);
     let cfg = Config { n, f, round_timeout: 80 };
