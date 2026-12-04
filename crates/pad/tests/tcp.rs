@@ -101,6 +101,7 @@ fn sessions_over_tcp_survive_a_restart_and_an_intruder() {
     //    B never becomes established and gets its channel back unharmed.
     let channel_b = open_channel(&dir_b, 2, 1);
     let before = channel_b.rx_inventory();
+    let tx_before = channel_b.tx_inventory();
     let (channel_b, listener) = thread::scope(|scope| {
         let server = scope.spawn(|| {
             let (stream, _) = listener.accept().unwrap();
@@ -133,6 +134,9 @@ fn sessions_over_tcp_survive_a_restart_and_an_intruder() {
     });
     assert_eq!(channel_b.rx_inventory(), before, "the intruder cost B no key material");
     assert!(channel_b.auth_failures() > 0);
+    // B's opening hello is the only thing an unauthenticated peer can make
+    // it spend, and it is spent once however many connections are opened.
+    assert!(tx_before.masks_left - channel_b.tx_inventory().masks_left <= 1);
 
     // 4. The genuine peer reconnects and everything still works.
     thread::scope(|scope| {

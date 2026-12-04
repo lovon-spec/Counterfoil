@@ -5,6 +5,17 @@
 //! tampering with it can only make frames fail verification or stall the
 //! stream, which a network attacker can do anyway.
 //!
+//! # Limits of this layer
+//!
+//! This is a blocking, single-threaded session for tests and simple tools.
+//!
+//! * It sets no deadlines. Give the stream read and write timeouts, or a
+//!   silent peer holds the channel for as long as it likes.
+//! * `send` does not read. Two ends that each send more than the transport
+//!   buffers before reading will block each other.
+//!
+//! The validator's network layer will be event-driven and replace it.
+//!
 //! The stream may be wrapped in TLS for operational reasons. Nothing here
 //! relies on it, and every guarantee holds over a plain connection that the
 //! adversary reads and rewrites at will.
@@ -24,6 +35,8 @@ pub enum SessionError {
     /// The stream announced a frame larger than any valid one. Framing cannot
     /// be recovered; the connection must be reopened.
     FrameTooLarge,
+    /// The peer sent more than a few data frames before its hello.
+    EarlyData,
 }
 
 impl fmt::Display for SessionError {
@@ -78,7 +91,11 @@ pub struct Session<S: BlockStore, T: Read + Write> {
     max_frame: usize,
     backlog: VecDeque<Message>,
     dropped_frames: u64,
+    rotation_requested: bool,
 }
+
+/// Data frames tolerated before the peer's hello.
+const MAX_EARLY_FRAMES: usize = 8;
 
 impl<S: BlockStore, T: Read + Write> Session<S, T> {
     /// Run connection establishment over `io` and return once the peer's
@@ -87,7 +104,7 @@ impl<S: BlockStore, T: Read + Write> Session<S, T> {
     #[allow(clippy::result_large_err)] // handing the channel back by value is the point
     pub fn establish(channel: Channel<S>, io: T) -> Result<Self, (Channel<S>, SessionError)> {
         let max_frame = HEADER_LEN + channel.max_body() + TAG_LEN;
-        let mut session = Self { channel, io, max_frame, backlog: VecDeque::new(), dropped_frames: 0 };
+        let mut session = Self { channel, io, max_frame, backlog: VecDeque::new(), dropped_frames: 0, rotation_requested: false };
         match session.handshake() {
             Ok(()) => Ok(session),
             Err(e) => Err((session.channel, e)),
@@ -99,6 +116,9 @@ impl<S: BlockStore, T: Read + Write> Session<S, T> {
         write_frame(&mut self.io, &hello)?;
         while !self.channel.is_established() {
             if let Some(message) = self.pump()? {
+                if self.backlog.len() == MAX_EARLY_FRAMES {
+                    return Err(SessionError::EarlyData);
+                }
                 self.backlog.push_back(message);
             }
         }
@@ -129,6 +149,13 @@ impl<S: BlockStore, T: Read + Write> Session<S, T> {
                 | ChannelError::Pad(PadError::BadEpoch | PadError::OutOfRange | PadError::BadEncRange),
             ) => {
                 self.dropped_frames += 1;
+                // Under sustained forgery, ask for a new key without waiting
+                // for the next connection.
+                if self.channel.needs_key_rotation() && !self.rotation_requested {
+                    self.rotation_requested = true;
+                    let hello = self.channel.hello()?;
+                    write_frame(&mut self.io, &hello)?;
+                }
                 Ok(None)
             }
             Err(e) => Err(e.into()),
@@ -162,7 +189,9 @@ impl<S: BlockStore, T: Read + Write> Session<S, T> {
     }
 
     /// End the session, keeping the channel for the next connection.
-    pub fn into_channel(self) -> Channel<S> {
+    /// Erasures are made durable on the way out, as far as the store allows.
+    pub fn into_channel(mut self) -> Channel<S> {
+        let _ = self.channel.flush();
         self.channel
     }
 }

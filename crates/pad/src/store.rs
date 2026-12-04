@@ -1,7 +1,7 @@
 //! Fixed-size byte stores with explicit durability.
 
 use itl_primitives::wipe::wipe_bytes;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -49,8 +49,15 @@ pub struct FileStore {
 
 impl FileStore {
     pub fn open(path: &Path) -> io::Result<Self> {
-        let file = OpenOptions::new().read(true).write(true).open(path)?;
-        let len = file.metadata()?.len();
+        let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+        // Two live users of one pad would each erase what the other is about
+        // to use. The lock is advisory and held until the file is closed.
+        file.try_lock().map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "pad file is in use"))?;
+        // Block devices report a metadata length of zero.
+        let len = match file.metadata()?.len() {
+            0 => file.seek(SeekFrom::End(0))?,
+            len => len,
+        };
         Ok(Self { file, len })
     }
 }
@@ -78,10 +85,43 @@ impl BlockStore for FileStore {
     }
 }
 
+/// A countdown shared by several [`MemStore`]s. Once it reaches zero every
+/// write and sync on them fails, as if power had been cut at that point.
+/// Tests use it to stop an operation at each of its write boundaries.
+#[derive(Clone, Default)]
+pub struct Fuse(Rc<Cell<Option<u64>>>);
+
+impl Fuse {
+    /// Allow `operations` more writes and syncs, then fail.
+    pub fn arm(&self, operations: u64) {
+        self.0.set(Some(operations));
+    }
+
+    pub fn disarm(&self) {
+        self.0.set(None);
+    }
+
+    pub fn is_blown(&self) -> bool {
+        self.0.get() == Some(0)
+    }
+
+    fn burn(&self) -> io::Result<()> {
+        match self.0.get() {
+            None => Ok(()),
+            Some(0) => Err(io::Error::other("power lost")),
+            Some(n) => {
+                self.0.set(Some(n - 1));
+                Ok(())
+            }
+        }
+    }
+}
+
 struct MemInner {
     durable: Vec<u8>,
     /// Writes since the last sync, oldest first.
     pending: Vec<(u64, Vec<u8>)>,
+    fuse: Fuse,
 }
 
 impl Drop for MemInner {
@@ -102,7 +142,7 @@ pub struct MemStore(Rc<RefCell<MemInner>>);
 
 impl MemStore {
     pub fn new(data: Vec<u8>) -> Self {
-        Self(Rc::new(RefCell::new(MemInner { durable: data, pending: Vec::new() })))
+        Self(Rc::new(RefCell::new(MemInner { durable: data, pending: Vec::new(), fuse: Fuse::default() })))
     }
 
     /// The contents as a reader sees them, unsynced writes included.
@@ -113,6 +153,16 @@ impl MemStore {
             data[*offset as usize..*offset as usize + bytes.len()].copy_from_slice(bytes);
         }
         data
+    }
+
+    /// What would be on the medium after a power loss that lost every
+    /// unsynced write.
+    pub fn durable_snapshot(&self) -> Vec<u8> {
+        self.0.borrow().durable.clone()
+    }
+
+    pub fn attach_fuse(&self, fuse: Fuse) {
+        self.0.borrow_mut().fuse = fuse;
     }
 
     /// Simulate power loss. Each unsynced write survives only if `keep`
@@ -151,12 +201,14 @@ impl BlockStore for MemStore {
 
     fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
         let mut inner = self.0.borrow_mut();
+        inner.fuse.burn()?;
         check_range(inner.durable.len() as u64, offset, data.len())?;
         inner.pending.push((offset, data.to_vec()));
         Ok(())
     }
 
     fn sync(&mut self) -> io::Result<()> {
+        self.0.borrow().fuse.burn()?;
         self.crash(|| true);
         Ok(())
     }

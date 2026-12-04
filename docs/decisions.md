@@ -56,6 +56,25 @@ open.
 - A restarting sender skips one extra chunk of sequence numbers so that it
   lands beyond its receiver's durable ceiling. Both ends must use the same
   `seq_chunk`.
+- The opening hello of a connection is the one frame sent before the peer
+  has proven anything. It is reused, at the cost of a single mask, until a
+  frame from the peer is accepted, so opening connections cannot drain a pad.
+- A key rotation is requested only while a spare key exists, and a request
+  that cannot be met is ignored. `needs_key_rotation` then stays raised: the
+  relationship has to be re-keyed. The failure count is kept in memory only,
+  so a restart forgets it.
+- Sixteen or more zero bytes of encryption pad are treated as an erased
+  region and refused, as zero keys and masks already were.
+- Erasures reach the medium with the next cursor update, at most a chunk
+  later, or at once with `flush`. After a restart the receiver syncs its
+  first erasure immediately, because that one covers what a power loss may
+  have undone.
+- Pad files are created owner-only, synced before use, and locked while open.
+
+Known limits of the blocking `Session` in `transport.rs`: it sets no
+deadlines and `send` does not read, so a silent peer can hold a channel and
+two ends sending large volumes at once can block each other. It is a test
+and tooling layer; the validator's network layer will replace it.
 
 ## D6. Test randomness is isolated by the crate graph (implemented)
 

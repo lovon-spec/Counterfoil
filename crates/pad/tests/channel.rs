@@ -8,7 +8,7 @@ use common::{frame_info, relationship, Side};
 use itl_pad::channel::{pad_cost, Channel, ChannelConfig, ChannelError, Incoming, HEADER_LEN, MSG_HELLO, TAG_LEN};
 use itl_pad::pad::{Inventory, PadConfig};
 use itl_pad::provision::Geometry;
-use itl_pad::store::MemStore;
+use itl_pad::store::{BlockStore, MemStore};
 use itl_pad::PadError;
 use itl_testkit::TestRng;
 
@@ -369,4 +369,90 @@ fn forgery_pressure_triggers_a_key_rotation_instead_of_closing_the_channel() {
     let h = cb.hello().unwrap();
     assert_eq!(ca.open(&h).unwrap(), Incoming::Hello);
     assert_eq!(frame_info(&ca.seal(1, b"x", false).unwrap()).epoch, 1);
+}
+
+#[test]
+fn an_unanswered_opening_hello_costs_one_mask_however_often_it_is_sent() {
+    let (_a, _b, mut ca, mut cb) = open_pair(12);
+    let before = cb.tx_inventory().masks_left;
+    let first = cb.connect().unwrap();
+    for _ in 0..40 {
+        // Forty connections that nobody authentic answered.
+        assert_eq!(cb.connect().unwrap(), first);
+    }
+    assert_eq!(before - cb.tx_inventory().masks_left, 1);
+
+    // The real peer arrives. Each accepts the other's opening hello and
+    // answers once.
+    let opening_a = ca.connect().unwrap();
+    assert_eq!(ca.open(&first).unwrap(), Incoming::Hello);
+    assert_eq!(cb.open(&opening_a).unwrap(), Incoming::Hello);
+    let (answer_a, answer_b) = (ca.hello_reply().unwrap().unwrap(), cb.hello_reply().unwrap().unwrap());
+    assert_eq!(cb.open(&answer_a).unwrap(), Incoming::Hello);
+    assert_eq!(ca.open(&answer_b).unwrap(), Incoming::Hello);
+    assert!(ca.is_established() && cb.is_established());
+    // The next connection opens with a new frame.
+    assert_ne!(cb.connect().unwrap(), first);
+}
+
+#[test]
+fn a_reused_hello_the_peer_already_accepted_still_leads_to_establishment() {
+    // First connection: B accepts A's opening hello, but everything B sends
+    // is lost.
+    let (_a, _b, mut ca, mut cb) = open_pair(13);
+    let opening_a = ca.connect().unwrap();
+    let _lost = cb.connect().unwrap();
+    assert_eq!(cb.open(&opening_a).unwrap(), Incoming::Hello);
+    let _lost = cb.hello_reply().unwrap();
+
+    // Second connection: A resends the same hello, which B now treats as a
+    // replay. B has heard from A, so it opens with a fresh hello, and A's
+    // answer completes the exchange.
+    assert_eq!(ca.connect().unwrap(), opening_a);
+    let opening_b = cb.connect().unwrap();
+    assert!(matches!(cb.open(&opening_a), Err(ChannelError::Replay)));
+    assert_eq!(ca.open(&opening_b).unwrap(), Incoming::Hello);
+    let answer = ca.hello_reply().unwrap().unwrap();
+    assert_eq!(cb.open(&answer).unwrap(), Incoming::Hello);
+    assert!(ca.is_established() && cb.is_established());
+    let f = ca.seal(1, b"through", true).unwrap();
+    assert_eq!(cb.open(&f).unwrap(), data(1, b"through", true));
+}
+
+#[test]
+fn a_rotation_request_with_no_key_left_does_not_break_the_handshake() {
+    let geometry = Geometry { keys: 1, masks: 200, enc_bytes: 4096 };
+    let (a, b) = relationship(14, geometry);
+    let cfg = ChannelConfig { rotate_after_failures: 3, ..ChannelConfig::default() };
+    let (mut ca, mut cb) = (a.open(PAD, cfg), b.open(PAD, cfg));
+    let genuine = ca.seal(1, b"x", true).unwrap();
+    for bit in [300usize, 301, 302] {
+        let mut forged = genuine.clone();
+        forged[bit / 8] ^= 1 << (bit % 8);
+        assert!(matches!(cb.open(&forged), Err(ChannelError::BadTag)));
+    }
+    assert!(cb.needs_key_rotation());
+
+    // There is no second key. The hello must still be accepted, and traffic
+    // must continue under the old one.
+    let hello = cb.connect().unwrap();
+    assert_eq!(ca.open(&hello).unwrap(), Incoming::Hello);
+    let f = ca.seal(1, b"still works", true).unwrap();
+    assert_eq!(frame_info(&f).epoch, 0);
+    assert_eq!(cb.open(&genuine).unwrap(), data(1, b"x", true));
+    assert_eq!(cb.open(&f).unwrap(), data(1, b"still works", true));
+    assert!(cb.needs_key_rotation(), "the alarm stays up until the relationship is re-keyed");
+}
+
+#[test]
+fn an_erased_encryption_pad_is_refused_instead_of_sending_plaintext() {
+    let (a, _b, mut ca, _cb) = open_pair(15);
+    // The medium lost the pad, as after a provisioning write that never
+    // reached it.
+    let mut enc = a.tx.enc.clone();
+    let len = enc.snapshot().len();
+    enc.write_at(0, &vec![0u8; len]).unwrap();
+    assert!(matches!(ca.seal(1, &[7u8; 32], true), Err(ChannelError::Pad(PadError::Corrupt(_)))));
+    // Frames that are only authenticated do not touch that region.
+    assert!(ca.seal(1, b"auth only", false).is_ok());
 }
