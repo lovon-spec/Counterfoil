@@ -6,7 +6,7 @@
 use itl_pad::channel::{Channel, ChannelConfig};
 use itl_pad::pad::{DirStores, PadConfig, RxPad, TxPad};
 use itl_pad::provision::{generate, mem_stores, Geometry, Role};
-use itl_pad::store::MemStore;
+use itl_pad::store::{Fuse, MemStore};
 use itl_testkit::TestRng;
 
 pub fn clone_stores(s: &DirStores<MemStore>) -> DirStores<MemStore> {
@@ -39,6 +39,22 @@ impl Side {
         for store in self.stores() {
             store.crash(|| rng.chance(1, 2));
         }
+    }
+
+    /// Put all of this endpoint's stores on one fuse.
+    pub fn attach_fuse(&self, fuse: &Fuse) {
+        for store in self.stores() {
+            store.attach_fuse(fuse.clone());
+        }
+    }
+
+    /// Every mask below the sender's and the receiver's position must be
+    /// gone from the medium itself, not just from the cached view.
+    pub fn assert_masks_erased_durably(&self, tx_next: u64, rx_next: u64) {
+        let tx = self.tx.masks.durable_snapshot();
+        assert!(tx[..16 * tx_next as usize].iter().all(|&b| b == 0), "sender masks below {tx_next} survive on the medium");
+        let rx = self.rx.masks.durable_snapshot();
+        assert!(rx[..16 * rx_next as usize].iter().all(|&b| b == 0), "receiver masks below {rx_next} survive on the medium");
     }
 
     /// Power loss in which no unsynced write survives.

@@ -198,11 +198,13 @@ pub struct Channel<S: BlockStore> {
     established: bool,
     /// The answering hello of the current connection has been produced.
     replied: bool,
+    /// The opening hello, kept until the peer has answered one.
+    opening_hello: Option<Vec<u8>>,
 }
 
 impl<S: BlockStore> Channel<S> {
     pub fn new(local: u32, peer: u32, tx: TxPad<S>, rx: RxPad<S>, cfg: ChannelConfig) -> Self {
-        Self { local, peer, tx, rx, cfg, auth_failures: 0, established: false, replied: false }
+        Self { local, peer, tx, rx, cfg, auth_failures: 0, established: false, replied: false, opening_hello: None }
     }
 
     pub fn max_body(&self) -> usize {
@@ -223,10 +225,29 @@ impl<S: BlockStore> Channel<S> {
     /// receive floor, so its opening hello is rejected as a replay. It
     /// learns the floor from the restarted end's hello, and its answer,
     /// sent after it has skipped ahead, gets through.
+    ///
+    /// The opening hello is the only frame sent before the peer has proven
+    /// anything, so it must not cost a mask per connection: anyone can open
+    /// connections. The same frame is therefore reused, at the cost of one
+    /// mask, until a frame from the peer has been accepted. Resending an
+    /// identical frame is not a reuse of its mask.
     pub fn connect(&mut self) -> Result<Vec<u8>, ChannelError> {
         self.established = false;
         self.replied = false;
-        self.hello()
+        if let Some(frame) = &self.opening_hello {
+            return Ok(frame.clone());
+        }
+        let frame = self.hello()?;
+        self.opening_hello = Some(frame.clone());
+        Ok(frame)
+    }
+
+    /// Make this side's erasures durable now instead of with the next
+    /// cursor update.
+    pub fn flush(&mut self) -> Result<(), ChannelError> {
+        self.tx.flush()?;
+        self.rx.flush()?;
+        Ok(())
     }
 
     /// True once a hello from the peer has been processed on this connection.
@@ -269,6 +290,7 @@ impl<S: BlockStore> Channel<S> {
         if msg_type == MSG_HELLO {
             return Err(ChannelError::ReservedType);
         }
+        self.opening_hello = None;
         self.seal_frame(msg_type, body, encrypt)
     }
 
@@ -285,7 +307,11 @@ impl<S: BlockStore> Channel<S> {
     pub fn hello(&mut self) -> Result<Vec<u8>, ChannelError> {
         let mut body = [0u8; HELLO_LEN];
         body[..8].copy_from_slice(&self.rx.next_seq().to_le_bytes());
-        let min_epoch = self.rx.key_epoch() + self.needs_key_rotation() as u32;
+        // Ask for a new key only if one exists. If none is left the request
+        // could never be met; `needs_key_rotation` stays true and the
+        // relationship has to be re-keyed.
+        let rotate = self.needs_key_rotation() && self.rx.inventory().keys_left > 0;
+        let min_epoch = self.rx.key_epoch() + rotate as u32;
         body[8..].copy_from_slice(&min_epoch.to_le_bytes());
         self.seal_frame(MSG_HELLO, &body, false)
     }
@@ -366,6 +392,8 @@ impl<S: BlockStore> Channel<S> {
         let rotated = header.key_epoch != self.rx.key_epoch();
         let enc = encrypted.then_some((header.enc_offset, body.len() as u64));
         let pad = self.rx.accept(header.key_epoch, header.seq, enc)?;
+        // The peer has spoken: the next connection opens with a fresh hello.
+        self.opening_hello = None;
         if rotated {
             self.auth_failures = 0;
         }
@@ -389,7 +417,11 @@ impl<S: BlockStore> Channel<S> {
         }
         self.tx.skip_to(peer_next)?;
         if min_epoch > self.tx.key_epoch() {
-            self.tx.rotate_key()?;
+            // Running out of keys must not break the handshake.
+            match self.tx.rotate_key() {
+                Ok(()) | Err(PadError::Exhausted) => {}
+                Err(e) => return Err(e.into()),
+            }
         }
         self.established = true;
         Ok(Incoming::Hello)

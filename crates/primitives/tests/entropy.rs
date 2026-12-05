@@ -63,7 +63,9 @@ fn toeplitz_rejects_bad_parameters() {
     assert!(matches!(Toeplitz::new(&[0; 16], 0, 64), Err(ExtractorError::BadDimensions)));
     // 64 + 64 - 1 = 127 bits are needed; 15 bytes carry only 120.
     assert!(matches!(Toeplitz::new(&[0; 15], 64, 64), Err(ExtractorError::SeedTooShort)));
-    assert!(Toeplitz::new(&[0; 16], 64, 64).is_ok());
+    assert!(Toeplitz::new(&[7; 16], 64, 64).is_ok());
+    // An erased seed would map every input to zero.
+    assert!(matches!(Toeplitz::new(&[0; 16], 64, 64), Err(ExtractorError::ZeroSeed)));
 }
 
 #[test]
@@ -90,25 +92,29 @@ fn extractor_output_length_is_capped_by_the_entropy_claim() {
     assert!((7600..8400).contains(&ones), "{ones} of 16000 bits set");
 }
 
-/// A device that works for a while and then sticks at one value.
+/// A device that works for a while, sticks at one value for a while, and
+/// then works again.
 struct Sticking {
     rng: TestRng,
     healthy_samples: u32,
+    stuck_samples: u32,
 }
 
 impl RawSource for Sticking {
     fn next_sample(&mut self) -> Result<u8, EntropyError> {
-        if self.healthy_samples == 0 {
+        if self.healthy_samples > 0 {
+            self.healthy_samples -= 1;
+        } else if self.stuck_samples > 0 {
+            self.stuck_samples -= 1;
             return Ok(0xAA);
         }
-        self.healthy_samples -= 1;
         self.rng.next_sample()
     }
 }
 
 #[test]
 fn a_stuck_source_fails_closed_and_stays_failed() {
-    let raw = HealthTested::new(Sticking { rng: TestRng::new(34), healthy_samples: 5000 }, 4000).unwrap();
+    let raw = HealthTested::new(Sticking { rng: TestRng::new(34), healthy_samples: 5000, stuck_samples: 50 }, 4000).unwrap();
     let mut rng = TestRng::new(35);
     let ext = Toeplitz::new(&rng.bytes(200), 1024, 384).unwrap();
     let mut source = ExtractedSource::new(raw, ext, 64).unwrap();
@@ -117,25 +123,26 @@ fn a_stuck_source_fails_closed_and_stays_failed() {
     let err = source.fill(&mut out).unwrap_err();
     assert_eq!(err, EntropyError::Health(HealthFailure::RepetitionCount));
     assert!(out.iter().all(|&b| b == 0), "a failed fill must not leave partial output behind");
-    // The failure is latched even though the device might recover.
+    // The device has recovered by now. The failure must stay latched.
     let mut small = [0u8; 8];
     assert_eq!(source.fill(&mut small), Err(EntropyError::Health(HealthFailure::RepetitionCount)));
 }
 
-/// A device far more biased than its assessment: every second sample is
-/// zero. It never repeats a value, so the repetition test cannot see it.
+/// A device far more biased than its assessment: a third of its samples
+/// are zero, at random positions. It never emits zero twice in a row, so
+/// the repetition test cannot see it.
 struct Biased(TestRng, bool);
 
 impl RawSource for Biased {
     fn next_sample(&mut self) -> Result<u8, EntropyError> {
-        self.1 = !self.1;
+        self.1 = !self.1 && self.0.chance(1, 2);
         Ok(if self.1 { 0 } else { 1 + self.0.below(255) as u8 })
     }
 }
 
 #[test]
 fn a_biased_source_is_caught_by_the_proportion_test() {
-    // Claimed 4 bits per sample; the true min-entropy is 1 bit.
+    // Claimed 4 bits per sample; the true min-entropy is about 1.6 bits.
     let mut failure = None;
     match HealthTested::new(Biased(TestRng::new(36), false), 4000) {
         Err(e) => failure = Some(e),
@@ -149,6 +156,52 @@ fn a_biased_source_is_caught_by_the_proportion_test() {
         }
     }
     assert_eq!(failure, Some(EntropyError::Health(HealthFailure::AdaptiveProportion)));
+}
+
+/// A device that degrades into alternating between two values. It never
+/// repeats, so only the proportion test can catch it, a window later.
+struct Degrading {
+    rng: TestRng,
+    healthy_samples: u64,
+    flip: bool,
+}
+
+impl RawSource for Degrading {
+    fn next_sample(&mut self) -> Result<u8, EntropyError> {
+        if self.healthy_samples > 0 {
+            self.healthy_samples -= 1;
+            return self.rng.next_sample();
+        }
+        self.flip = !self.flip;
+        Ok(if self.flip { 0x3C } else { 0xC3 })
+    }
+}
+
+#[test]
+fn nothing_extracted_from_degraded_samples_is_ever_released() {
+    // 128 samples go into each 48-byte block. Whatever the moment the device
+    // degrades, only blocks made entirely of healthy samples may come out.
+    let mut rng = TestRng::new(39);
+    for healthy_after_startup in [0u64, 128, 300, 512, 700, 1000, 2048] {
+        let device = Degrading { rng: rng.fork(), healthy_samples: 1024 + healthy_after_startup, flip: false };
+        let raw = HealthTested::new(device, 4000).unwrap();
+        let ext = Toeplitz::new(&rng.bytes(200), 1024, 384).unwrap();
+        let mut source = ExtractedSource::new(raw, ext, 64).unwrap();
+        let mut released = 0u64;
+        let failure = loop {
+            let mut block = [0u8; 48];
+            match source.fill(&mut block) {
+                Ok(()) => released += 1,
+                Err(e) => break e,
+            }
+            assert!(released < 1000, "the degraded device was never caught");
+        };
+        assert_eq!(failure, EntropyError::Health(HealthFailure::AdaptiveProportion));
+        assert!(
+            released * 128 <= healthy_after_startup,
+            "{released} blocks released from {healthy_after_startup} healthy samples"
+        );
+    }
 }
 
 #[test]

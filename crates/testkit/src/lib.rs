@@ -59,7 +59,10 @@ impl TestRng {
     /// A uniform value in `[lo, hi]`.
     pub fn range(&mut self, lo: u64, hi: u64) -> u64 {
         assert!(lo <= hi);
-        lo + self.below(hi - lo + 1)
+        match (hi - lo).checked_add(1) {
+            Some(span) => lo + self.below(span),
+            None => self.next_u64(),
+        }
     }
 
     /// True with probability `num / den`.

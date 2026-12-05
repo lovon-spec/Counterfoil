@@ -8,7 +8,7 @@ use itl_pad::provision::{generate, open_files, write_files, Geometry, Role};
 use itl_pad::store::FileStore;
 use itl_pad::transport::{Message, Session, SessionError};
 use itl_testkit::TestRng;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -101,6 +101,7 @@ fn sessions_over_tcp_survive_a_restart_and_an_intruder() {
     //    B never becomes established and gets its channel back unharmed.
     let channel_b = open_channel(&dir_b, 2, 1);
     let before = channel_b.rx_inventory();
+    let tx_before = channel_b.tx_inventory();
     let (channel_b, listener) = thread::scope(|scope| {
         let server = scope.spawn(|| {
             let (stream, _) = listener.accept().unwrap();
@@ -111,6 +112,12 @@ fn sessions_over_tcp_survive_a_restart_and_an_intruder() {
             (channel, listener)
         });
         let mut intruder = TcpStream::connect(addr).unwrap();
+        // Read B's hello first. Closing with it unread could reset the
+        // connection before B has read what follows.
+        let mut len = [0u8; 4];
+        intruder.read_exact(&mut len).unwrap();
+        let mut hello = vec![0u8; u32::from_le_bytes(len) as usize];
+        intruder.read_exact(&mut hello).unwrap();
         for _ in 0..200 {
             let len = rng.range(52, 300) as usize;
             let mut frame = rng.bytes(len);
@@ -128,11 +135,16 @@ fn sessions_over_tcp_survive_a_restart_and_an_intruder() {
             intruder.write_all(&(len as u32).to_le_bytes()).unwrap();
             intruder.write_all(&frame).unwrap();
         }
+        intruder.shutdown(std::net::Shutdown::Write).unwrap();
+        let result = server.join().unwrap();
         drop(intruder);
-        server.join().unwrap()
+        result
     });
     assert_eq!(channel_b.rx_inventory(), before, "the intruder cost B no key material");
     assert!(channel_b.auth_failures() > 0);
+    // B's opening hello is the only thing an unauthenticated peer can make
+    // it spend, and it is spent once however many connections are opened.
+    assert!(tx_before.masks_left - channel_b.tx_inventory().masks_left <= 1);
 
     // 4. The genuine peer reconnects and everything still works.
     thread::scope(|scope| {

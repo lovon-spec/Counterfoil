@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "itl-consensus"
+version = "0.0.0"
+dependencies = [
+ "itl-primitives",
+ "itl-sim",
+ "itl-testkit",
+]
+
+[[package]]
 name = "itl-pad"
 version = "0.0.0"
 dependencies = [

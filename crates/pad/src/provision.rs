@@ -12,7 +12,7 @@ use itl_primitives::entropy::{sample_field, EntropyError, EntropySource};
 use itl_primitives::wipe::wipe_bytes;
 use itl_primitives::{Field, Fp127};
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 /// How much material one direction holds.
@@ -105,16 +105,35 @@ pub fn mem_stores(material: &DirectionMaterial, role: Role) -> Result<DirStores<
 /// `{tx,rx}.{cursor,keys,masks,enc}`.
 pub fn write_files(dir: &Path, material: &DirectionMaterial, role: Role) -> Result<(), PadError> {
     let path = |name: &str| dir.join(format!("{}.{name}", role.prefix()));
-    fs::write(path("keys"), &material.keys)?;
-    fs::write(path("masks"), &material.masks)?;
-    fs::write(path("enc"), &material.enc)?;
-    fs::write(path("cursor"), vec![0u8; RECORD_LEN as usize])?;
+    write_private(&path("keys"), &material.keys)?;
+    write_private(&path("masks"), &material.masks)?;
+    write_private(&path("enc"), &material.enc)?;
+    write_private(&path("cursor"), &vec![0u8; RECORD_LEN as usize])?;
+    // Make the directory entries durable too.
+    #[cfg(unix)]
+    fs::File::open(dir)?.sync_all()?;
     let mut cursor = FileStore::open(&path("cursor"))?;
     match role {
         Role::Sender => TxPad::format_cursor(&mut cursor)?,
         Role::Receiver => RxPad::format_cursor(&mut cursor)?,
     }
     Ok(())
+}
+
+/// Create a file readable by its owner only, and make its contents durable
+/// before returning. Pad material that is still in the page cache when power
+/// fails would come back as zeros.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// Open the files written by [`write_files`].

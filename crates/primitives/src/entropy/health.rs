@@ -10,8 +10,15 @@ use super::{EntropyError, RawSource};
 const APT_WINDOW: u32 = 512;
 /// Samples consumed by the startup test before any output is released.
 const STARTUP_SAMPLES: u32 = 1024;
-/// False-positive probability per test is 2^-ALPHA_LOG2.
-const ALPHA_LOG2: i32 = 20;
+/// Default false-positive probability per sample, as a power of two: 2^-64.
+///
+/// SP 800-90B recommends between 2^-20 and 2^-40. Those rates suit devices
+/// that produce little output. A failure here is latched, and a source
+/// feeding pad generation delivers on the order of 2^50 samples a year, so
+/// at 2^-20 a perfectly healthy source would be shut down within seconds.
+/// At 2^-64 a false alarm is not expected in the life of the system, and a
+/// stuck source is still caught within a handful of samples.
+pub const DEFAULT_ALPHA_LOG2: u32 = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HealthFailure {
@@ -32,15 +39,22 @@ pub struct HealthConfig {
 
 impl HealthConfig {
     /// Cutoffs for a source assessed at `millibits` thousandths of a bit of
-    /// min-entropy per 8-bit sample, at a false-positive rate of 2^-20.
+    /// min-entropy per 8-bit sample, at the default false-positive rate.
     ///
     /// Panics unless `millibits` is in `1..=8000`.
     pub fn for_min_entropy(millibits: u32) -> Self {
+        Self::new(millibits, DEFAULT_ALPHA_LOG2)
+    }
+
+    /// As [`Self::for_min_entropy`], with a false-positive rate of
+    /// `2^-alpha_log2` per sample.
+    pub fn new(millibits: u32, alpha_log2: u32) -> Self {
         assert!((1..=8000).contains(&millibits), "min-entropy per sample must be in (0, 8] bits");
+        assert!((1..=128).contains(&alpha_log2));
         Self {
-            rct_cutoff: 1 + (ALPHA_LOG2 as u32 * 1000).div_ceil(millibits),
+            rct_cutoff: 1 + (alpha_log2 * 1000).div_ceil(millibits),
             apt_window: APT_WINDOW,
-            apt_cutoff: apt_cutoff(APT_WINDOW, millibits),
+            apt_cutoff: apt_cutoff(APT_WINDOW, millibits, alpha_log2),
         }
     }
 }
@@ -51,11 +65,11 @@ impl HealthConfig {
 ///
 /// This is configuration arithmetic, done once at startup. It uses floating
 /// point, which is kept out of every protocol state transition.
-pub(crate) fn apt_cutoff(window: u32, millibits: u32) -> u32 {
+pub(crate) fn apt_cutoff(window: u32, millibits: u32, alpha_log2: u32) -> u32 {
     let h = millibits as f64 / 1000.0;
     let ln_p = -h * core::f64::consts::LN_2;
     let ln_q = (1.0 - ln_p.exp()).ln();
-    let alpha = 2f64.powi(-ALPHA_LOG2);
+    let alpha = 2f64.powi(-(alpha_log2 as i32));
     let w = window as f64;
 
     // Sum the upper tail from k = window downwards, in log space.
@@ -76,6 +90,10 @@ pub(crate) fn apt_cutoff(window: u32, millibits: u32) -> u32 {
 }
 
 /// The two continuous tests as a state machine over raw samples.
+///
+/// The proportion test, as the standard defines it, counts only the value
+/// that opens each window. A defect whose dominant value never lands on a
+/// window boundary, such as a strict alternation, is invisible to it.
 #[derive(Debug, Clone)]
 pub struct HealthMonitor {
     cfg: HealthConfig,
@@ -141,6 +159,7 @@ pub struct HealthTested<S: RawSource> {
     source: S,
     monitor: HealthMonitor,
     millibits: u32,
+    tested: u64,
 }
 
 impl<S: RawSource> HealthTested<S> {
@@ -149,7 +168,7 @@ impl<S: RawSource> HealthTested<S> {
     /// are discarded.
     pub fn new(source: S, millibits: u32) -> Result<Self, EntropyError> {
         let monitor = HealthMonitor::new(HealthConfig::for_min_entropy(millibits));
-        let mut this = Self { source, monitor, millibits };
+        let mut this = Self { source, monitor, millibits, tested: 0 };
         for _ in 0..STARTUP_SAMPLES {
             this.next_sample()?;
         }
@@ -164,6 +183,17 @@ impl<S: RawSource> HealthTested<S> {
     pub fn failure(&self) -> Option<HealthFailure> {
         self.monitor.failure()
     }
+
+    /// Samples that have passed the tests so far, startup included.
+    pub fn samples_tested(&self) -> u64 {
+        self.tested
+    }
+
+    /// Window length of the proportion test. Windows end at multiples of
+    /// this many tested samples.
+    pub fn apt_window(&self) -> u32 {
+        self.monitor.cfg.apt_window
+    }
 }
 
 impl<S: RawSource> RawSource for HealthTested<S> {
@@ -173,6 +203,7 @@ impl<S: RawSource> RawSource for HealthTested<S> {
         }
         let sample = self.source.next_sample()?;
         self.monitor.feed(sample).map_err(EntropyError::Health)?;
+        self.tested += 1;
         Ok(sample)
     }
 }
@@ -185,17 +216,20 @@ mod tests {
     fn cutoffs_match_exact_binomial_values() {
         // Reference values computed with exact rational arithmetic; they also
         // agree with the table in SP 800-90B section 4.4.2.
-        assert_eq!(apt_cutoff(512, 1000), 311);
-        assert_eq!(apt_cutoff(512, 2000), 177);
-        assert_eq!(apt_cutoff(512, 4000), 62);
-        assert_eq!(apt_cutoff(512, 8000), 13);
-        assert_eq!(apt_cutoff(1024, 1000), 589);
-        assert_eq!(apt_cutoff(1024, 2000), 325);
+        assert_eq!(apt_cutoff(512, 1000, 20), 311);
+        assert_eq!(apt_cutoff(512, 2000, 20), 177);
+        assert_eq!(apt_cutoff(512, 4000, 20), 62);
+        assert_eq!(apt_cutoff(512, 8000, 20), 13);
+        assert_eq!(apt_cutoff(1024, 1000, 20), 589);
+        assert_eq!(apt_cutoff(1024, 2000, 20), 325);
 
+        assert_eq!(HealthConfig::new(8000, 20).rct_cutoff, 4); // 1 + ceil(20 / 8)
+        assert_eq!(HealthConfig::new(1000, 20).rct_cutoff, 21);
+        assert_eq!(HealthConfig::new(3000, 20).rct_cutoff, 8); // 1 + ceil(6.67)
+        // The default rate of 2^-64.
         let cfg = HealthConfig::for_min_entropy(8000);
-        assert_eq!(cfg.rct_cutoff, 4); // 1 + ceil(20 / 8)
-        assert_eq!(HealthConfig::for_min_entropy(1000).rct_cutoff, 21);
-        assert_eq!(HealthConfig::for_min_entropy(3000).rct_cutoff, 8); // 1 + ceil(6.67)
+        assert_eq!(cfg.rct_cutoff, 9); // 1 + ceil(64 / 8)
+        assert!(cfg.apt_cutoff > 13 && cfg.apt_cutoff < 64, "{}", cfg.apt_cutoff);
     }
 
     #[test]

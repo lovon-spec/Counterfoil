@@ -12,12 +12,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-RELEASE_CRATES=(itl-primitives itl-pad)
-ALLOWED='^(itl-primitives|itl-pad) '
+RELEASE_CRATES=(itl-primitives itl-pad itl-consensus)
+ALLOWED='^(itl-primitives|itl-pad|itl-consensus) '
 
 status=0
 for crate in "${RELEASE_CRATES[@]}"; do
-  deps=$(cargo tree -p "$crate" -e normal,build --prefix none | sort -u)
+  # Every feature and every target, so nothing can hide behind a flag or a cfg.
+  deps=$(cargo tree -p "$crate" -e normal,build --all-features --target all --prefix none | sort -u)
   bad=$(grep -Ev "$ALLOWED" <<<"$deps" || true)
   if [[ -n "$bad" ]]; then
     echo "error: $crate has dependencies that are not allowed in a release build:" >&2

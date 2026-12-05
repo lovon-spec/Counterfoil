@@ -15,7 +15,7 @@ use common::{frame_info, relationship, Side};
 use itl_pad::channel::{Channel, ChannelConfig, ChannelError, Incoming};
 use itl_pad::pad::{PadConfig, TxPad};
 use itl_pad::provision::{generate, open_files, write_files, Geometry, Role};
-use itl_pad::store::MemStore;
+use itl_pad::store::{Fuse, MemStore};
 use itl_pad::PadError;
 use itl_testkit::TestRng;
 use std::collections::BTreeSet;
@@ -58,6 +58,8 @@ struct World {
     /// because the peer restarted and `x` has not yet processed its hello.
     stale: [bool; 2],
     pad: PadConfig,
+    fuses: [Fuse; 2],
+    masks: u64,
 }
 
 impl World {
@@ -73,6 +75,18 @@ impl World {
         // does not know yet.
         self.stale[x] = false;
         self.stale[1 - x] = true;
+        // Opening must leave nothing below the resume points on the medium.
+        let (tx, rx) = (self.channel(x).tx_inventory(), self.channel(x).rx_inventory());
+        self.sides[x].assert_masks_erased_durably(self.masks - tx.masks_left, self.masks - rx.masks_left);
+    }
+
+    /// The process of endpoint `x` dies; any subset of its unsynced writes
+    /// is lost.
+    fn power_loss(&mut self, x: usize, rng: &mut TestRng) {
+        self.channels[x] = None;
+        self.sides[x].crash(rng);
+        self.fuses[x].disarm();
+        self.restart(x);
     }
 
     /// Deliver frame `index` of sender `x` to the other end.
@@ -97,6 +111,8 @@ impl World {
             // A stale sender that learns the peer's floor may find its pad
             // used up, and a hello can then fail to apply.
             Err(ChannelError::Pad(PadError::Exhausted)) => {}
+            // The receiver's power was cut partway through; the caller restarts it.
+            Err(ChannelError::Pad(PadError::Io(_))) if self.fuses[1 - x].is_blown() => {}
             Err(e) => panic!("genuine frame rejected: {e:?}"),
         }
     }
@@ -116,6 +132,7 @@ impl World {
                 true
             }
             Err(ChannelError::Pad(PadError::Exhausted)) => false,
+            Err(ChannelError::Pad(PadError::Io(_))) if self.fuses[x].is_blown() => false,
             Err(e) => panic!("seal failed: {e:?}"),
         }
     }
@@ -127,6 +144,7 @@ impl World {
                 self.deliver(x, index, true);
             }
             Err(ChannelError::Pad(PadError::Exhausted)) => {}
+            Err(ChannelError::Pad(PadError::Io(_))) if self.fuses[x].is_blown() => {}
             Err(e) => panic!("hello failed: {e:?}"),
         }
     }
@@ -136,9 +154,13 @@ impl World {
 fn power_loss_fuzz() {
     let mut total_frames = 0usize;
     let mut total_crashes = 0usize;
+    let mut mid_operation_crashes = 0usize;
+    let mut exhausted_runs = 0usize;
     for seed in 0..150u64 {
         let mut rng = TestRng::new(9000 + seed);
-        let geometry = Geometry { keys: 2, masks: 6000, enc_bytes: 256 * 1024 };
+        // Every sixth run has a pad small enough to run out.
+        let masks = if seed % 6 == 0 { 300 } else { 6000 };
+        let geometry = Geometry { keys: 2, masks, enc_bytes: 256 * 1024 };
         let pad = PadConfig { seq_chunk: rng.range(1, 16), enc_chunk: rng.range(0, 512) };
         let (a, b) = relationship(seed, geometry);
         let channels = [
@@ -152,11 +174,16 @@ fn power_loss_fuzz() {
             accepted: BTreeSet::new(),
             stale: [false, false],
             pad,
+            fuses: [Fuse::default(), Fuse::default()],
+            masks,
         };
+        for x in 0..2 {
+            w.sides[x].attach_fuse(&w.fuses[x]);
+        }
 
         for _ in 0..300 {
             let x = rng.below(2) as usize;
-            match rng.below(12) {
+            match rng.below(13) {
                 0..=5 => {
                     let deliver = rng.chance(4, 5);
                     w.send(x, &mut rng, deliver);
@@ -180,10 +207,31 @@ fn power_loss_fuzz() {
                 }
                 8 => {
                     // Power loss: an arbitrary subset of unsynced writes survives.
-                    w.channels[x] = None;
-                    w.sides[x].crash(&mut rng);
-                    w.restart(x);
+                    w.power_loss(x, &mut rng);
                     total_crashes += 1;
+                }
+                10 => {
+                    // Power loss partway through an operation: after a few
+                    // more writes or syncs, everything endpoint x does fails.
+                    w.fuses[x].arm(rng.below(8));
+                    match rng.below(3) {
+                        0 => {
+                            w.send(x, &mut rng, true);
+                        }
+                        1 => w.hello(x),
+                        _ => {
+                            if !w.logs[1 - x].frames.is_empty() {
+                                let index = w.logs[1 - x].frames.len() - 1;
+                                w.deliver(1 - x, index, false);
+                            }
+                        }
+                    }
+                    if w.fuses[x].is_blown() {
+                        w.power_loss(x, &mut rng);
+                        mid_operation_crashes += 1;
+                    } else {
+                        w.fuses[x].disarm();
+                    }
                 }
                 9 => w.restart(x), // process restart, nothing lost
                 _ => {
@@ -196,8 +244,13 @@ fn power_loss_fuzz() {
         // After a hello in each direction, traffic must flow both ways.
         w.hello(0);
         w.hello(1);
+        let exhausted = (0..2).any(|x| w.channel(x).tx_inventory().masks_left < 4);
+        exhausted_runs += exhausted as usize;
         for x in 0..2 {
-            assert!(!w.stale[x] || w.channel(1 - x).tx_inventory().masks_left == 0);
+            if exhausted {
+                break;
+            }
+            assert!(!w.stale[x], "seed {seed}: endpoint {x} is still out of step after the hellos");
             let before = w.accepted.len();
             if w.send(x, &mut rng, true) {
                 assert_eq!(w.accepted.len(), before + 1, "seed {seed}: endpoint {x} cannot get a frame through");
@@ -205,7 +258,10 @@ fn power_loss_fuzz() {
         }
         total_frames += w.logs[0].frames.len() + w.logs[1].frames.len();
     }
-    assert!(total_frames > 20_000 && total_crashes > 2_000, "{total_frames} frames, {total_crashes} crashes");
+    assert!(
+        total_frames > 12_000 && total_crashes > 2_000 && mid_operation_crashes > 500 && exhausted_runs > 5,
+        "{total_frames} frames, {total_crashes} crashes, {mid_operation_crashes} mid-operation, {exhausted_runs} exhausted"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +310,12 @@ fn kill_nine_never_reuses_pad() {
     let mut enc_high_water = 0u64;
     let mut grants = 0u64;
     let mut productive_runs = 0;
-    for _ in 0..25 {
+    // Under load a child may be killed before it gets going, so keep trying
+    // until enough runs have made progress.
+    for attempt in 0..200 {
+        if attempt >= 25 && productive_runs >= 5 && grants > 100 {
+            break;
+        }
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "kill9_worker", "--nocapture", "--test-threads", "1"])
             .env(WORKER_ENV, &dir)

@@ -1,0 +1,15 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release dependency graph
+        run: ./ci/check-release-graph.sh
+      - name: Tests
+        run: cargo test --workspace

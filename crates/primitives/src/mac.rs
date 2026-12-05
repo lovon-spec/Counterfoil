@@ -80,7 +80,9 @@ impl fmt::Display for MacError {
 impl std::error::Error for MacError {}
 
 /// Number of field blocks `L` in the encoding of a `len`-byte message. The
-/// forgery bound for that message is `L / p`.
+/// forgery bound for a genuine message and a forgery is `L / p` with `L` the
+/// block count of the longer of the two, so bound it by the largest message
+/// the receiver accepts.
 pub fn block_count<F: Field>(len: usize) -> u64 {
     const { assert!(F::CHUNK_BYTES >= 1, "field too small to carry a byte") };
     1 + len.div_ceil(F::CHUNK_BYTES) as u64

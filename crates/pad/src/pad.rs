@@ -87,6 +87,12 @@ impl<S: BlockStore> Regions<S> {
     fn read_enc(&mut self, offset: u64, len: u64) -> Result<SecretBytes, PadError> {
         let mut buf = SecretBytes::zeroed(len as usize);
         self.enc.read_at(offset, &mut buf)?;
+        // Sixteen or more zero bytes are an erased region, not pad: uniform
+        // bytes look like this with probability 2^-128. Using them would
+        // send plaintext.
+        if len >= 16 && buf.iter().all(|&b| b == 0) {
+            return Err(PadError::Corrupt("encryption pad is erased"));
+        }
         Ok(buf)
     }
 
@@ -240,6 +246,20 @@ impl<S: BlockStore> TxPad<S> {
         Ok(())
     }
 
+    /// Make every erasure so far durable and record it. Erasures otherwise
+    /// reach the medium with the next cursor update, up to a chunk later.
+    pub fn flush(&mut self) -> Result<(), PadError> {
+        self.regions.sync_all()?;
+        self.record.commit([
+            self.seq_reserved,
+            self.enc_reserved,
+            self.epoch,
+            self.next_seq.min(self.seq_reserved),
+            self.next_enc.min(self.enc_reserved),
+        ])?;
+        Ok(())
+    }
+
     /// Abandon every sequence number below `seq`. Used when the receiver
     /// reports that it will not accept them.
     pub fn skip_to(&mut self, seq: u64) -> Result<(), PadError> {
@@ -299,6 +319,9 @@ pub struct RxPad<S: BlockStore> {
     /// Encryption pad below this offset belongs to frames that were accepted
     /// or can no longer be accepted, and has been erased.
     enc_dead: u64,
+    /// Set until the first encrypted frame after opening. A power loss may
+    /// have undone erasures of pad whose extent this side no longer knows.
+    recovering: bool,
     key: SecretBytes,
 }
 
@@ -323,7 +346,7 @@ impl<S: BlockStore> RxPad<S> {
         regions.sync_all()?;
         record.commit([ceiling, epoch, ceiling, enc_clean])?;
         let key = Regions::read_element(&mut regions.keys, epoch)?;
-        Ok(Self { record, regions, cfg, next_seq: ceiling, ceiling, epoch, enc_dead: enc_clean, key })
+        Ok(Self { record, regions, cfg, next_seq: ceiling, ceiling, epoch, enc_dead: enc_clean, recovering: true, key })
     }
 
     /// The lowest sequence number this side will still accept.
@@ -341,6 +364,13 @@ impl<S: BlockStore> RxPad<S> {
             enc_bytes_left: self.regions.enc_len - self.enc_dead,
             keys_left: self.regions.key_count - self.epoch - 1,
         }
+    }
+
+    /// Make every erasure so far durable and record it.
+    pub fn flush(&mut self) -> Result<(), PadError> {
+        self.regions.sync_all()?;
+        self.record.commit([self.ceiling, self.epoch, self.next_seq.min(self.ceiling), self.enc_dead])?;
+        Ok(())
     }
 
     fn check(&self, epoch: u32, seq: u64) -> Result<(), PadError> {
@@ -402,6 +432,12 @@ impl<S: BlockStore> RxPad<S> {
         let dead = self.enc_dead;
         self.enc_dead = end;
         self.regions.erase_enc(dead, end)?;
+        if self.recovering {
+            // This erase reaches back to the last durable mark and so covers
+            // whatever a power loss left behind. Make it stick at once.
+            self.recovering = false;
+            self.regions.enc.sync()?;
+        }
         Ok(Some(pad))
     }
 }

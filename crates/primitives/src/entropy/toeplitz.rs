@@ -16,6 +16,7 @@
 use super::{EntropyError, EntropySource, HealthTested, RawSource};
 use crate::wipe::{wipe_bytes, wipe_slice};
 use core::fmt;
+use std::collections::VecDeque;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtractorError {
@@ -23,6 +24,9 @@ pub enum ExtractorError {
     BadDimensions,
     /// The seed has fewer than `input_bits + output_bits - 1` bits.
     SeedTooShort,
+    /// The seed is all zeros: an erased or never-provisioned seed. It would
+    /// map every input to zero.
+    ZeroSeed,
     /// The block does not carry enough min-entropy for the requested output
     /// length and security level.
     InsufficientEntropy,
@@ -55,6 +59,9 @@ impl Toeplitz {
         let need = Self::seed_bits_required(input_bits, output_bits);
         if seed.len() * 8 < need {
             return Err(ExtractorError::SeedTooShort);
+        }
+        if seed[..need.div_ceil(8)].iter().all(|&b| b == 0) {
+            return Err(ExtractorError::ZeroSeed);
         }
         // Pack the seed into words, with zero padding so that reading a full
         // 64-bit window at the last used offset stays in bounds. The padding
@@ -105,10 +112,19 @@ impl Toeplitz {
 }
 
 /// Uniform bytes extracted from a health-tested physical source.
+///
+/// An extracted block is held back until the proportion-test window after
+/// the one containing its last sample has closed. Without the delay, a
+/// source that degrades would keep producing output for up to a window
+/// before the test could notice. With it, a detected failure discards every
+/// block the degraded samples went into.
 pub struct ExtractedSource<S: RawSource> {
     raw: HealthTested<S>,
     extractor: Toeplitz,
     input: Vec<u8>,
+    /// Extracted blocks not yet released, with the sample count at which
+    /// each may be.
+    held: VecDeque<(u64, Vec<u8>)>,
     output: Vec<u8>,
     available: usize,
 }
@@ -132,17 +148,41 @@ impl<S: RawSource> ExtractedSource<S> {
         }
         let input = vec![0u8; extractor.input_bytes()];
         let output = vec![0u8; extractor.output_bytes()];
-        Ok(Self { raw, extractor, input, output, available: 0 })
+        Ok(Self { raw, extractor, input, held: VecDeque::new(), output, available: 0 })
     }
 
-    fn refill(&mut self) -> Result<(), EntropyError> {
+    fn extract_block(&mut self) -> Result<(), EntropyError> {
         for slot in self.input.iter_mut() {
             *slot = self.raw.next_sample()?;
         }
-        self.extractor.extract(&self.input, &mut self.output);
+        let mut block = vec![0u8; self.extractor.output_bytes()];
+        self.extractor.extract(&self.input, &mut block);
         wipe_bytes(&mut self.input);
+        let window = self.raw.apt_window() as u64;
+        let release_at = ((self.raw.samples_tested() - 1) / window + 2) * window;
+        self.held.push_back((release_at, block));
+        Ok(())
+    }
+
+    fn refill(&mut self) -> Result<(), EntropyError> {
+        loop {
+            match self.held.front() {
+                Some((release_at, _)) if *release_at <= self.raw.samples_tested() => break,
+                _ => self.extract_block()?,
+            }
+        }
+        let (_, mut block) = self.held.pop_front().expect("a block is ready");
+        self.output.copy_from_slice(&block);
+        wipe_bytes(&mut block);
         self.available = self.output.len();
         Ok(())
+    }
+
+    fn discard_held(&mut self) {
+        for (_, block) in self.held.iter_mut() {
+            wipe_bytes(block);
+        }
+        self.held.clear();
     }
 }
 
@@ -152,8 +192,10 @@ impl<S: RawSource> EntropySource for ExtractedSource<S> {
         while written < out.len() {
             if self.available == 0 {
                 if let Err(e) = self.refill() {
-                    // Fail closed: hand back nothing usable.
+                    // Fail closed: hand back nothing usable, and drop every
+                    // block the suspect samples may have gone into.
                     wipe_bytes(out);
+                    self.discard_held();
                     return Err(e);
                 }
             }
@@ -171,6 +213,7 @@ impl<S: RawSource> EntropySource for ExtractedSource<S> {
 
 impl<S: RawSource> Drop for ExtractedSource<S> {
     fn drop(&mut self) {
+        self.discard_held();
         wipe_bytes(&mut self.input);
         wipe_bytes(&mut self.output);
     }
