@@ -47,6 +47,4 @@ cargo clippy --workspace --all-targets
 
 `cargo test` runs the tests, and Clippy is a collection of lints to catch common mistakes and improve your Rust code. `./ci/check-release-graph.sh` checks the Cargo dependency graph so test crates or unlisted dependencies don't get into release crates. `./spec/check.sh` runs TLC (needs Java and `tla2tools.jar`); the model checker finds all possible system behaviours up to some number of execution steps, and examines them for violations of desired invariance properties such as safety and liveness.
 
-If you're interested in testing out Counterfoil please feel free. Please open a GitHub issue if you'd like to find out more or get involved!
-
-AI written code and comments etc., are ok, but all human-facing documents should be human-written so that readers have an easier time reading them.
+If you're interested in Counterfoil feel free to test it and make contributions! AI written code and comments etc., are ok, but all human-facing documents should be human-written so that readers have an easier time reading them.
