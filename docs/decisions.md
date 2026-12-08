@@ -152,6 +152,24 @@ Chosen in implementation, open to change:
 documents stay hand-written. Files under `docs/` are engineering notes. The
 project is under the MIT licence.
 
+## D13. Network layer (owner scope, 2026-12-08; details chosen in implementation)
+
+`crates/node` runs validators and clients over real TCP with pads on disk.
+Design and measurements are in `docs/network.md`. Choices made while
+building it, open to change:
+
+- `Echo` and `Ready` are always encrypted, as are blocks (`Init`,
+  `Content`), requests and notices. `Pull`, `Commit`, `Raise` and `Accept`
+  carry only a round number and are authenticated without encryption. The
+  codec decides and the receiver enforces it.
+- The reliable link is built on the pad `Channel`, not on the blocking
+  `Session`, which cannot read while it writes.
+- An idle leader waits before proposing an empty block (`idle_delay_ms`).
+  An idle committee still spends pad on every round.
+- Consensus state below 256 rounds under the delivered log is pruned.
+- A restarted validator reconnects but does not catch up; nothing but pads
+  is persisted yet.
+
 ## Open
 
 - Consensus over a real network: acknowledged delivery or resending, where

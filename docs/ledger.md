@@ -168,9 +168,9 @@ client and no third party. That is exactly why disputes need an arbitrator.
 
 | Committee | Payment final at the payer |
 |---|---|
-| n = 4, all correct | 10 to 11 delays after the request |
-| n = 4, one Byzantine | 8 |
-| n = 7, two Byzantine | 19 |
+| n = 4, all correct | 6 delays after the request |
+| n = 4, one Byzantine | 6 to 7 |
+| n = 7, two Byzantine | 13 |
 
 (The Byzantine validators in the tests vouch for everything at once, which
 speeds things up.) They also propose thefts, forge releases and rulings in
@@ -183,14 +183,23 @@ timed escrow reclaimed too early and then after expiry, an indefinite bond
 its depositor cannot withdraw, an outsider trying all three ways to settle
 it, an arbitrator splitting it, and a release racing a ruling.
 
-The latency is dominated by waiting for `q` different leaders. A validator
-could vouch one round sooner if consensus exposed blocks that are safe but
-not yet committed.
+The latency is dominated by waiting for `q` different leaders. Consecutive
+leaders vouch in consecutive rounds without waiting for the earlier block
+to commit: a second proposal of the same operation counts as a vouch. (An
+earlier version made a leader skip a block whose bytes matched one already
+on the uncommitted chain, which cost a full rotation; these figures were 10
+to 11, 8 and 19 then.)
+
+Over real TCP with pads on disk, a payment at n = 4 was final 58 to 85 ms
+after the request and cost the payer 212 bytes of pad. `docs/network.md`
+has the measurements and what an idle committee spends.
 
 ## Still to do in M4
 
-- Client requests and notices over the real pad channel, and consensus over
-  a real network (the M3 network layer), for the 4 to 7 node testnet.
+- Validators and clients as separate processes with a command to start a
+  local committee. They already run over real TCP and pad channels as
+  threads of one process (`crates/node`, `docs/network.md`).
+- State that survives a validator restart, or state transfer.
 - Opening accounts after genesis, and how validator fee accounts and the
   minimum fee are set and changed.
 - A supply audit that an outside auditor can check, not just each validator.

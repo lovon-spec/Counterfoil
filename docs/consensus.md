@@ -253,10 +253,11 @@ delays. A leader with something to propose never waits.
   that learns a committed prefix from `f + 1` peers can drop older rounds, and
   a lagging party must be able to jump forward instead of replaying them.
 - **Lost messages.** The protocol assumes every message between correct
-  parties arrives. The channel layer drops frames across reconnects, so the
-  network version needs acknowledged delivery or periodic resending of each
-  round's standing messages.
-- **Fingerprint keys** need a place in pad provisioning and a rotation path.
+  parties arrives. The link layer in `crates/node` provides that with
+  numbering, acknowledgements and resending (`docs/network.md`), as long as
+  both parties keep their state; a validator that restarts loses it.
+- **Fingerprint keys** are stored with the pads (`fp.key`). They have no
+  rotation path yet.
 - **Block validity** is not checked in M3; blocks are opaque bytes. A
   Byzantine leader can propose a block that was already delivered and it is
   delivered again; the paper skips repeats, which needs a record of every
