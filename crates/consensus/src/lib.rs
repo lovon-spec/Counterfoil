@@ -110,4 +110,8 @@ pub enum Output {
     SetTimer { round: Round, after: u64 },
     /// The next block of the totally ordered log.
     Deliver { round: Round, block: Vec<u8> },
+    /// A round on the committed chain was finalised, in chain order. Emitted
+    /// for every committed round (including empty ones), right after
+    /// [`Output::Deliver`] if the round carried a non-empty block.
+    Committed { round: Round },
 }

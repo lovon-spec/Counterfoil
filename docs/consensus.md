@@ -245,17 +245,19 @@ delays. A leader with something to propose never waits.
 ## Open points
 
 - **State growth and catch-up.** Old rounds are pruned (see Pruning), which
-  bounds memory but not the catch-up problem. Messages for rounds more than 4096 beyond
-  the current one are ignored, which bounds what a Byzantine party can make
-  a correct one store, but a correct party that falls further behind loses
-  messages it needs. Every round's broadcast and notification
-  stay active forever in the paper. A deployment needs checkpoints: a party
-  that learns a committed prefix from `f + 1` peers can drop older rounds, and
-  a lagging party must be able to jump forward instead of replaying them.
+  bounds memory, and `itl-node` now takes deterministic checkpoints every
+  32 rounds (`Output::Committed` crosses a bucket boundary) and transfers
+  them using pairwise fingerprints (`docs/network.md`). A lagging or
+  restarted party installs a checkpoint verified by `f + 1` peers via
+  `Node::install_checkpoint`, keeping buffered rounds above it and staying
+  muted through its durable round fence (`Node::set_muted_through`) after a
+  crash so it cannot equivocate.
 - **Lost messages.** The protocol assumes every message between correct
   parties arrives. The link layer in `crates/node` provides that with
-  numbering, acknowledgements and resending (`docs/network.md`), as long as
-  both parties keep their state; a validator that restarts loses it.
+  numbering, acknowledgements and resending (`docs/network.md`). Across a
+  clean shutdown a validator persists its active uncommitted rounds and
+  re-emits its already-decided messages on restart; across a crash it
+  catches up by checkpoint.
 - **Fingerprint keys** are stored with the pads (`fp.key`). They have no
   rotation path yet.
 - **Block validity** is not checked in M3; blocks are opaque bytes. A
