@@ -27,6 +27,11 @@ impl<S: Ord + Clone> Confirmations<S> {
         votes.insert(validator) && votes.len() == self.threshold
     }
 
+    /// How many distinct validators have made `statement` so far.
+    pub fn count(&self, statement: &S) -> usize {
+        self.seen.get(statement).map_or(0, |v| v.len())
+    }
+
     pub fn is_final(&self, statement: &S) -> bool {
         self.seen.get(statement).is_some_and(|v| v.len() >= self.threshold)
     }

@@ -70,16 +70,32 @@ pub fn provision<R: EntropySource + ?Sized>(
     rng: &mut R,
 ) -> Result<(), NodeError> {
     for i in 0..n {
-        for j in i + 1..n {
-            let (a, b) = (validator_peer_dir(root, i, j), validator_peer_dir(root, j, i));
-            provision_pair(&a, &b, sizes.validator, rng)?;
-            let key = FingerprintKey::generate(rng)?;
-            key.write(&a)?;
-            key.write(&b)?;
-        }
-        for &account in clients {
-            provision_pair(&validator_client_dir(root, i, account), &client_validator_dir(root, account, i), sizes.client, rng)?;
-        }
+        provision_validator(root, i, n, clients, sizes, rng)?;
+    }
+    Ok(())
+}
+
+/// The part of [`provision`] that belongs to validator `i`: its
+/// relationships with every higher-numbered validator and with every client.
+/// The parts for different validators touch different directories, so they
+/// can run at the same time, each with its own entropy source.
+pub fn provision_validator<R: EntropySource + ?Sized>(
+    root: &Path,
+    i: u32,
+    n: u32,
+    clients: &[AccountId],
+    sizes: &Sizes,
+    rng: &mut R,
+) -> Result<(), NodeError> {
+    for j in i + 1..n {
+        let (a, b) = (validator_peer_dir(root, i, j), validator_peer_dir(root, j, i));
+        provision_pair(&a, &b, sizes.validator, rng)?;
+        let key = FingerprintKey::generate(rng)?;
+        key.write(&a)?;
+        key.write(&b)?;
+    }
+    for &account in clients {
+        provision_pair(&validator_client_dir(root, i, account), &client_validator_dir(root, account, i), sizes.client, rng)?;
     }
     Ok(())
 }

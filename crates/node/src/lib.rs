@@ -12,10 +12,14 @@
 //! * [`deploy`]: where a deployment keeps its key material, and how to
 //!   create it.
 //! * [`validator`] and [`client`]: the two kinds of process.
+//! * [`config`]: the validator's plain-text configuration file.
+//!
+//! The binary `counterfoil-validator` runs one validator as its own process.
 
 #![forbid(unsafe_code)]
 
 pub mod client;
+pub mod config;
 pub mod deploy;
 pub mod link;
 pub mod validator;

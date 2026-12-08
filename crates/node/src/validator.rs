@@ -130,8 +130,9 @@ impl ValidatorHandle {
     }
 
     /// Stop the validator: its threads end, its sockets close and its pad
-    /// erasures are made durable.
-    pub fn shutdown(mut self) {
+    /// erasures are made durable. Returns the pad each link consumed by
+    /// sending, by the peer's party id, final now that nothing is sent.
+    pub fn shutdown(mut self) -> Vec<(u32, PadUsage)> {
         self.stop.store(true, Ordering::SeqCst);
         let _ = self.events.send(Event::Stop);
         for t in self.threads.drain(..) {
@@ -140,6 +141,7 @@ impl ValidatorHandle {
         for link in self.links() {
             link.shutdown();
         }
+        self.links().map(|l| (l.peer(), l.pad_usage())).collect()
     }
 }
 

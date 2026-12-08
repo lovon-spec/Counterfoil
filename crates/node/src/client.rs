@@ -9,7 +9,7 @@ use itl_ledger::{AccountId, Confirmations, Notice, Op};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,7 @@ pub struct Client {
     finals: mpsc::Receiver<Notice>,
     /// Final notices already taken off the queue, oldest first.
     seen: Vec<Notice>,
+    confirmations: Arc<Mutex<Confirmations<Notice>>>,
     counter: Option<JoinHandle<()>>,
 }
 
@@ -57,19 +58,19 @@ impl Client {
             links.push(Link::spawn(client_party(cfg.account), validator_party(i), channel, Role::Dial(*addr), deliver, cfg.observer.clone()));
         }
         let (final_tx, finals) = mpsc::channel();
-        let f = cfg.f;
+        let confirmations = Arc::new(Mutex::new(Confirmations::new(cfg.f)));
+        let counting = confirmations.clone();
         let counter = thread::spawn(move || {
-            let mut confirmations: Confirmations<Notice> = Confirmations::new(f);
             while let Ok(Event::Notice(validator, bytes, encrypted)) = inbox.recv() {
                 // Notices are always encrypted; one in the clear is not from
                 // an honest validator.
                 let Some(notice) = decode_notice(&bytes).filter(|_| encrypted) else { continue };
-                if confirmations.record(validator, &notice) {
+                if counting.lock().unwrap_or_else(|e| e.into_inner()).record(validator, &notice) {
                     let _ = final_tx.send(notice);
                 }
             }
         });
-        Ok(Client { account: cfg.account, links, events, finals, seen: Vec::new(), counter: Some(counter) })
+        Ok(Client { account: cfg.account, links, events, finals, seen: Vec::new(), confirmations, counter: Some(counter) })
     }
 
     pub fn account(&self) -> AccountId {
@@ -120,12 +121,19 @@ impl Client {
         &self.seen
     }
 
+    /// How many validators have sent exactly this notice so far.
+    pub fn matching(&self, notice: &Notice) -> usize {
+        self.confirmations.lock().unwrap_or_else(|e| e.into_inner()).count(notice)
+    }
+
     /// Pad this client has consumed by sending, over all its links.
     pub fn pad_usage(&self) -> PadUsage {
         self.links.iter().map(|l| l.pad_usage()).fold(PadUsage::default(), |a, b| a + b)
     }
 
-    pub fn shutdown(mut self) {
+    /// Stop the client. Returns the pad each link consumed by sending, by
+    /// validator id, final now that nothing is sent.
+    pub fn shutdown(mut self) -> Vec<(u32, PadUsage)> {
         let _ = self.events.send(Event::Stop);
         if let Some(t) = self.counter.take() {
             let _ = t.join();
@@ -133,5 +141,6 @@ impl Client {
         for link in &self.links {
             link.shutdown();
         }
+        self.links.iter().map(|l| (l.peer(), l.pad_usage())).collect()
     }
 }
