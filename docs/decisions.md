@@ -105,6 +105,53 @@ Why: its consensus messages name rounds, never content, so the absence of a
 collision-resistant hash is confined to reliable broadcast. It costs one
 message delay over the optimum, which is not this system's bottleneck.
 
+## D10. Ledger rules (proposed and implemented, 2026-12-05)
+
+Design in `docs/ledger.md`. The choices that are not forced:
+
+- A validator vouches for an operation by putting it, or a reference to it,
+  in a block it proposes. No separate attestation messages.
+- Authorization quorum `q = 2f + 1`; a client treats a notice as final after
+  `f + 1` matching ones. Both are the primer's defaults.
+- The fee is split equally among the `q` validators that vouched, with the
+  remainder to the first. There is a minimum fee and no fee market.
+- An operation that fails on execution still uses up its nonce, and pays its
+  fee if the balance covers it.
+- A proposal without a quorum after `16 n` rounds is dropped.
+
+## D11. Native escrow with a pluggable arbitrator (owner, 2026-12-08)
+
+v1 includes a small native escrow and bond mechanism in the ledger, ahead of
+contracts (M6). Requests to the ledger are a fixed set of five operations:
+`Transfer`, `OpenEscrow`, `ReleaseEscrow`, `RefundEscrow`, `ResolveEscrow`.
+Rules and rationale are in `docs/ledger.md`.
+
+Why: with deniable MACs and one-time pads, a dispute with a custodian cannot
+be resolved by mathematics. The ledger can hold money under an arbitrator
+and stay agnostic about who that is; the arbitrator is an ordinary account,
+which later can belong to a contract acting as a court.
+
+Fixed by the owner: the authorization and nonce rules are unchanged; escrow
+ids are `(depositor, nonce)`, with no hash; `expires_at_round == 0` is an
+indefinite bond the depositor cannot withdraw; balances plus open escrows
+equal the genesis supply at every step.
+
+Chosen in implementation, open to change:
+
+- The depositor may not also be the beneficiary or the arbitrator. The
+  beneficiary and the arbitrator may coincide.
+- Escrow operations are judged at execution, so a refused one, even a
+  nonsensical one, uses its nonce and pays its fee. Malformed transfers are
+  still kept out of the log, as before.
+- A depositor may open a timed escrow whose expiry round has already passed;
+  it can then be reclaimed at once.
+
+## D12. README and licence (owner, 2026-12-08)
+
+`README.md` is written by the owner and is not edited by tooling; human-facing
+documents stay hand-written. Files under `docs/` are engineering notes. The
+project is under the MIT licence.
+
 ## Open
 
 - Consensus over a real network: acknowledged delivery or resending, where

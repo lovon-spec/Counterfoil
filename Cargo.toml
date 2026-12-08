@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/primitives", "crates/pad", "crates/consensus", "crates/sim", "crates/testkit"]
+members = ["crates/primitives", "crates/pad", "crates/consensus", "crates/ledger", "crates/sim", "crates/testkit"]
 
 [workspace.package]
 version = "0.0.0"
@@ -12,6 +12,7 @@ publish = false
 itl-primitives = { path = "crates/primitives" }
 itl-pad = { path = "crates/pad" }
 itl-consensus = { path = "crates/consensus" }
+itl-ledger = { path = "crates/ledger" }
 itl-sim = { path = "crates/sim" }
 itl-testkit = { path = "crates/testkit" }
 

@@ -1,0 +1,13 @@
+[package]
+name = "itl-ledger"
+description = "The public ledger: transfers, authorization by validator quorum, execution with fees, receipts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+itl-consensus.workspace = true
+itl-primitives.workspace = true
+itl-sim.workspace = true
+itl-testkit.workspace = true

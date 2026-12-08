@@ -12,6 +12,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "itl-ledger"
+version = "0.0.0"
+dependencies = [
+ "itl-consensus",
+ "itl-primitives",
+ "itl-sim",
+ "itl-testkit",
+]
+
+[[package]]
 name = "itl-pad"
 version = "0.0.0"
 dependencies = [
