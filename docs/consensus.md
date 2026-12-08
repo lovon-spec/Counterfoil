@@ -201,9 +201,51 @@ log in every run. `tests/adversarial.rs` adds scripted attacks found in
 review: withholding content so that others must pull, sending Ready to one
 party only, flooding future rounds, and answering a pull more than once.
 
+## Pruning
+
+A party keeps full state for every round from `floor` upward and nothing
+below it, where
+
+    floor = min(last delivered round, current round) - 256
+
+and never moves down. Messages for rounds below `floor` are ignored, so they
+cannot bring pruned state back.
+
+Why nothing below the delivered round `L` is needed for this party's own
+decisions:
+
+- A proposal is safe only if every round between its parent and itself is
+  disabled. Round `L` is committed, and a committed round is never disabled,
+  so no proposal with a parent below `L` can ever become safe here. Safety
+  checks therefore read `safe[L]` and the disabled flags above `L` only.
+- Delivery walks parent links from a newly committed round down to `L`, and
+  stops there.
+- Everything this party owed others for old rounds (its Echo, Ready, Commit,
+  Raise and Accept) was sent when the round was live. The link layer
+  retransmits until acknowledged, so no state is needed to send it again.
+
+What old state is still good for, and why 256 rounds are kept: answering a
+`Pull` from a party that was not given a block. A party that has fallen
+behind works through old rounds one by one and may have to pull their
+contents. Inside the window it can. A party more than 256 rounds behind
+cannot rely on that and needs state transfer, which does not exist yet; the
+4096-round limit on messages for future rounds already implies the same.
+
+The window is counted from the minimum of the delivered and the current
+round, so a party never prunes a round it has not itself passed.
+
+## Idle rounds
+
+Rounds run whether or not anyone has anything to say, and every round costs
+pad. A leader with nothing to propose can be told to wait before proposing
+an empty block (`set_idle_delay`), which caps an idle committee at one round
+per delay. The round timeout must exceed the delay plus seven message
+delays. A leader with something to propose never waits.
+
 ## Open points
 
-- **State growth and catch-up.** Messages for rounds more than 4096 beyond
+- **State growth and catch-up.** Old rounds are pruned (see Pruning), which
+  bounds memory but not the catch-up problem. Messages for rounds more than 4096 beyond
   the current one are ignored, which bounds what a Byzantine party can make
   a correct one store, but a correct party that falls further behind loses
   messages it needs. Every round's broadcast and notification
@@ -211,10 +253,11 @@ party only, flooding future rounds, and answering a pull more than once.
   that learns a committed prefix from `f + 1` peers can drop older rounds, and
   a lagging party must be able to jump forward instead of replaying them.
 - **Lost messages.** The protocol assumes every message between correct
-  parties arrives. The channel layer drops frames across reconnects, so the
-  network version needs acknowledged delivery or periodic resending of each
-  round's standing messages.
-- **Fingerprint keys** need a place in pad provisioning and a rotation path.
+  parties arrives. The link layer in `crates/node` provides that with
+  numbering, acknowledgements and resending (`docs/network.md`), as long as
+  both parties keep their state; a validator that restarts loses it.
+- **Fingerprint keys** are stored with the pads (`fp.key`). They have no
+  rotation path yet.
 - **Block validity** is not checked in M3; blocks are opaque bytes. A
   Byzantine leader can propose a block that was already delivered and it is
   delivered again; the paper skips repeats, which needs a record of every

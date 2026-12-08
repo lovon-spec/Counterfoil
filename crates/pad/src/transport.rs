@@ -66,13 +66,15 @@ pub struct Message {
     pub encrypted: bool,
 }
 
-fn write_frame<T: Write>(io: &mut T, frame: &[u8]) -> io::Result<()> {
+/// Write one frame, preceded by its length.
+pub fn write_frame<T: Write>(io: &mut T, frame: &[u8]) -> io::Result<()> {
     io.write_all(&(frame.len() as u32).to_le_bytes())?;
     io.write_all(frame)?;
     io.flush()
 }
 
-fn read_frame<T: Read>(io: &mut T, max_frame: usize) -> Result<Vec<u8>, SessionError> {
+/// Read one length-prefixed frame of at most `max_frame` bytes.
+pub fn read_frame<T: Read>(io: &mut T, max_frame: usize) -> Result<Vec<u8>, SessionError> {
     let mut len = [0u8; 4];
     io.read_exact(&mut len)?;
     let len = u32::from_le_bytes(len) as usize;

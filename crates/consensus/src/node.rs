@@ -11,6 +11,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 /// catch up by state transfer, which does not exist yet.
 const ROUND_WINDOW: Round = 4096;
 
+/// Rounds kept below the delivered log. Everything older is forgotten; see
+/// "Pruning" in `docs/consensus.md` for what that costs and why it is safe.
+const RETAIN_ROUNDS: Round = 256;
+
+/// Marks a timer as the leader's delayed proposal instead of the round
+/// timeout. Round numbers never reach this bit.
+const PROPOSE_TIMER: Round = 1 << 63;
+
 #[derive(Default)]
 struct RoundState {
     // --- reliable broadcast of the proposal ---
@@ -60,6 +68,11 @@ pub struct Node<F: Fingerprinter> {
     dirty: BTreeSet<Round>,
     out: Vec<Output>,
     consistent: bool,
+    /// Rounds below this are pruned and their messages ignored.
+    floor: Round,
+    /// How long a leader with nothing to propose waits before proposing an
+    /// empty block. Zero: not at all.
+    idle_delay: u64,
 }
 
 fn encode(round: Round, proposal: &Proposal) -> Vec<u8> {
@@ -88,6 +101,8 @@ impl<F: Fingerprinter> Node<F> {
             dirty: BTreeSet::new(),
             out: Vec::new(),
             consistent: true,
+            floor: 0,
+            idle_delay: 0,
         }
     }
 
@@ -119,6 +134,27 @@ impl<F: Fingerprinter> Node<F> {
         }
     }
 
+    /// Replace everything queued with one block: what this party will
+    /// propose the next time it leads. An application that builds its block
+    /// from current state calls this whenever that state changes.
+    /// Make a leader that has nothing to propose wait `delay` time units
+    /// before proposing an empty block, so that an idle committee does not
+    /// run rounds, and spend pad, as fast as the network allows. The round
+    /// timeout must exceed the delay plus seven message delays.
+    pub fn set_idle_delay(&mut self, delay: u64) {
+        self.idle_delay = delay;
+    }
+
+    /// The lowest round this party still holds state for.
+    pub fn pruned_below(&self) -> Round {
+        self.floor
+    }
+
+    pub fn set_proposal(&mut self, block: Vec<u8>) {
+        self.pending.clear();
+        self.submit(block);
+    }
+
     pub fn start(&mut self) -> Vec<Output> {
         if self.curr == 0 {
             self.enter(1);
@@ -128,6 +164,15 @@ impl<F: Fingerprinter> Node<F> {
     }
 
     pub fn on_timer(&mut self, round: Round) -> Vec<Output> {
+        if round & PROPOSE_TIMER != 0 {
+            // The idle delay has passed: propose whatever there is by now.
+            let round = round & !PROPOSE_TIMER;
+            if round == self.curr && self.cfg.leader(round) == self.me {
+                self.propose(round);
+                self.progress();
+            }
+            return std::mem::take(&mut self.out);
+        }
         // Rule 5: time out the current round unless already voted.
         if round == self.curr {
             let rs = self.rounds.entry(round).or_default();
@@ -147,7 +192,7 @@ impl<F: Fingerprinter> Node<F> {
         if from as usize >= self.cfg.n || from == self.me || round == 0 {
             return Vec::new();
         }
-        if round > self.curr.saturating_add(ROUND_WINDOW) {
+        if round < self.floor || round > self.curr.saturating_add(ROUND_WINDOW) {
             return Vec::new();
         }
         let leader = self.cfg.leader(round);
@@ -385,6 +430,18 @@ impl<F: Fingerprinter> Node<F> {
         if self.cfg.leader(round) != self.me {
             return;
         }
+        if self.idle_delay > 0 && self.pending.is_empty() {
+            self.out.push(Output::SetTimer { round: round | PROPOSE_TIMER, after: self.idle_delay });
+            return;
+        }
+        self.propose(round);
+    }
+
+    /// Rule 2: propose for the round this party leads.
+    fn propose(&mut self, round: Round) {
+        if self.rounds.entry(round).or_default().init_seen {
+            return;
+        }
         // The highest safe parent. Every round below `round` was left
         // through rule 9, so each is safe or disabled and the scan ends.
         let mut parent = round - 1;
@@ -394,12 +451,18 @@ impl<F: Fingerprinter> Node<F> {
             }
             parent -= 1;
         }
-        // Propose the first pending block not already on the chain.
+        // Propose the first pending block that this party has not already
+        // proposed on the chain it is extending. Only its own proposals
+        // count: the same bytes from another leader are another statement.
+        // In the ledger, two leaders vouching for one operation produce
+        // identical blocks, and each vouch has to be made.
         let mut on_chain: Vec<&[u8]> = Vec::new();
         let mut at = parent;
         while at > self.last_output {
             let Some(p) = self.rounds.get(&at).and_then(|rs| rs.proposal.as_ref()) else { break };
-            on_chain.push(&p.block);
+            if self.cfg.leader(at) == self.me {
+                on_chain.push(&p.block);
+            }
             at = p.parent;
         }
         let block = self.pending.iter().find(|b| !on_chain.contains(&b.as_slice())).cloned().unwrap_or_default();
@@ -436,11 +499,20 @@ impl<F: Fingerprinter> Node<F> {
         }
         for (round, block) in chain.into_iter().rev() {
             if !block.is_empty() {
-                self.pending.retain(|b| *b != block);
+                // Its own delivered block need not be proposed again.
+                if self.cfg.leader(round) == self.me {
+                    self.pending.retain(|b| *b != block);
+                }
                 self.out.push(Output::Deliver { round, block });
             }
         }
         self.last_output = tip;
         self.open = self.open.split_off(&(tip + 1));
+        // Forget rounds far below the delivered log.
+        let floor = self.last_output.min(self.curr).saturating_sub(RETAIN_ROUNDS);
+        if floor > self.floor {
+            self.floor = floor;
+            self.rounds = self.rounds.split_off(&floor);
+        }
     }
 }

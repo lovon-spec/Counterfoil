@@ -3,6 +3,7 @@ name = "itl-sim"
 description = "Deterministic discrete-event network simulator with Byzantine and network-adversary hooks"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

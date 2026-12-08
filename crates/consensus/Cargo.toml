@@ -3,6 +3,7 @@ name = "itl-consensus"
 description = "Signature-free BFT consensus: Simple-IT rounds over fingerprint-based reliable broadcast"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

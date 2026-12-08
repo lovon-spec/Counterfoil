@@ -9,11 +9,14 @@
 # The second rule is how the hard rule is enforced mechanically: no cipher,
 # hash, signature or TLS library can enter a security path without someone
 # editing this file. Add a release crate to RELEASE_CRATES when it is created.
+#
+# counterfoil-demo is deliberately not on the list: it generates its pads with
+# the test RNG and exists only to show the system running on one machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-RELEASE_CRATES=(itl-primitives itl-pad itl-consensus)
-ALLOWED='^(itl-primitives|itl-pad|itl-consensus) '
+RELEASE_CRATES=(itl-primitives itl-pad itl-consensus itl-ledger itl-node)
+ALLOWED='^(itl-primitives|itl-pad|itl-consensus|itl-ledger|itl-node) '
 
 status=0
 for crate in "${RELEASE_CRATES[@]}"; do

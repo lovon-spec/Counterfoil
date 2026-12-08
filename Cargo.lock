@@ -3,11 +3,42 @@
 version = 4
 
 [[package]]
+name = "counterfoil-demo"
+version = "0.0.0"
+dependencies = [
+ "itl-ledger",
+ "itl-node",
+ "itl-pad",
+ "itl-testkit",
+]
+
+[[package]]
 name = "itl-consensus"
 version = "0.0.0"
 dependencies = [
  "itl-primitives",
  "itl-sim",
+ "itl-testkit",
+]
+
+[[package]]
+name = "itl-ledger"
+version = "0.0.0"
+dependencies = [
+ "itl-consensus",
+ "itl-primitives",
+ "itl-sim",
+ "itl-testkit",
+]
+
+[[package]]
+name = "itl-node"
+version = "0.0.0"
+dependencies = [
+ "itl-consensus",
+ "itl-ledger",
+ "itl-pad",
+ "itl-primitives",
  "itl-testkit",
 ]
 

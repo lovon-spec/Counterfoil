@@ -9,7 +9,7 @@ use crate::record::RECORD_LEN;
 use crate::store::{FileStore, MemStore};
 use crate::PadError;
 use itl_primitives::entropy::{sample_field, EntropyError, EntropySource};
-use itl_primitives::wipe::wipe_bytes;
+use itl_primitives::wipe::{wipe_bytes, SecretBytes};
 use itl_primitives::{Field, Fp127};
 use std::fs;
 use std::io::{self, Write};
@@ -140,4 +140,52 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub fn open_files(dir: &Path, role: Role) -> io::Result<DirStores<FileStore>> {
     let open = |name: &str| FileStore::open(&dir.join(format!("{}.{name}", role.prefix())));
     Ok(DirStores { cursor: open("cursor")?, keys: open("keys")?, masks: open("masks")?, enc: open("enc")? })
+}
+
+/// The secret two validators share for fingerprinting broadcast contents
+/// (see `docs/consensus.md`): one uniform nonzero element of GF(2^127 - 1),
+/// the same at both ends of the relationship. It lives in the file `fp.key`
+/// next to the relationship's pads and is wiped from memory on drop.
+///
+/// Unlike pad, it is not consumed: fingerprints travel encrypted, so the key
+/// is reused until the relationship is re-keyed.
+pub struct FingerprintKey(SecretBytes);
+
+const FINGERPRINT_FILE: &str = "fp.key";
+
+impl FingerprintKey {
+    pub fn generate<R: EntropySource + ?Sized>(rng: &mut R) -> Result<Self, EntropyError> {
+        let mut element = nonzero_elements(rng, 1)?;
+        let mut key = SecretBytes::zeroed(ELEMENT_LEN as usize);
+        key.copy_from_slice(&element);
+        wipe_bytes(&mut element);
+        Ok(Self(key))
+    }
+
+    /// The key as a field element.
+    pub fn element(&self) -> Fp127 {
+        Fp127::from_canonical_bytes(&self.0).expect("checked when the key was created or read")
+    }
+
+    /// Store the key in `dir`, readable by its owner only.
+    pub fn write(&self, dir: &Path) -> io::Result<()> {
+        write_private(&dir.join(FINGERPRINT_FILE), &self.0)
+    }
+
+    /// Load the key from `dir`. A missing, short, non-canonical or zero key
+    /// is refused: a zero key would make every fingerprint zero.
+    pub fn read(dir: &Path) -> Result<Self, PadError> {
+        let mut bytes = fs::read(dir.join(FINGERPRINT_FILE))?;
+        let valid = Fp127::from_canonical_bytes(&bytes).is_some_and(|x| !x.is_zero());
+        let mut key = SecretBytes::zeroed(ELEMENT_LEN as usize);
+        if valid {
+            key.copy_from_slice(&bytes);
+        }
+        wipe_bytes(&mut bytes);
+        if valid {
+            Ok(Self(key))
+        } else {
+            Err(PadError::Corrupt("fingerprint key is missing, erased or invalid"))
+        }
+    }
 }
