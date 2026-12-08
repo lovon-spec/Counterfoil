@@ -157,6 +157,7 @@ party seals and fail if a mask or a pad byte is ever used twice.
   link; consensus timers cover the consequences.
 - **Fingerprint keys do not rotate**, and mismatches are not counted.
 - **The idle cost** above.
-- **One process per test.** The tests run all parties as threads of one
-  process over real sockets. Separate processes and a command to start a
-  local committee come next.
+- **Separate processes exist only on one machine so far.** The tests here
+  run all parties as threads of one process over real sockets;
+  `counterfoil-validator` runs a validator as its own process, and the demo
+  starts four of them on localhost (`docs/demo.md`).

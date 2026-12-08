@@ -196,9 +196,9 @@ has the measurements and what an idle committee spends.
 
 ## Still to do in M4
 
-- Validators and clients as separate processes with a command to start a
-  local committee. They already run over real TCP and pad channels as
-  threads of one process (`crates/node`, `docs/network.md`).
+- A testnet across machines. Validators already run as separate processes
+  over real TCP and pad channels on one machine (`docs/network.md`,
+  `docs/demo.md`).
 - State that survives a validator restart, or state transfer.
 - Opening accounts after genesis, and how validator fee accounts and the
   minimum fee are set and changed.

@@ -1,0 +1,16 @@
+[package]
+name = "counterfoil-demo"
+description = "A one-command localhost testnet. Demo only: its pads come from test randomness and protect nothing."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+itl-ledger.workspace = true
+itl-node.workspace = true
+itl-pad.workspace = true
+# The demo makes its own pads, on the spot, from a seeded generator. That is
+# exactly what a real deployment must never do, and why this crate is not a
+# release crate (see ci/check-release-graph.sh).
+itl-testkit.workspace = true

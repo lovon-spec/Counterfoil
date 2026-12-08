@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "counterfoil-demo"
+version = "0.0.0"
+dependencies = [
+ "itl-ledger",
+ "itl-node",
+ "itl-pad",
+ "itl-testkit",
+]
+
+[[package]]
 name = "itl-consensus"
 version = "0.0.0"
 dependencies = [
