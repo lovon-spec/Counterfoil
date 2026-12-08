@@ -251,3 +251,67 @@ fn a_statement_is_final_after_f_plus_one_distinct_validators() {
     assert!(c.is_final(&"paid") && !c.is_final(&"not paid"));
     assert!(!c.record(1, &"paid"), "it became final once");
 }
+
+#[test]
+fn ledger_snapshots_round_trip_canonically_and_reject_tampering() {
+    let params = Params::new(vec![900, 901, 902, 903], 1);
+    let genesis = [(1, 1000), (2, 500), (3, 0)];
+    let mut l = Ledger::new(params.clone(), &genesis);
+
+    // Execute an escrow open (nonce 0) so accounts, nonces, fees and escrows are all populated.
+    let open = Op::OpenEscrow { from: 1, beneficiary: 2, arbitrator: 3, amount: 250, fee: 9, expires_at_round: 100, nonce: 0 };
+    l.apply_block(1, 0, &propose(open));
+    l.apply_block(2, 1, &attest(1, 0));
+    l.apply_block(3, 2, &attest(1, 0));
+
+    // Create an out-of-order authorized operation (nonce 2 before nonce 1) so `authorized` is non-empty.
+    let t2 = transfer(1, 2, 50, 3, 2);
+    l.apply_block(4, 0, &propose(t2));
+    l.apply_block(5, 1, &attest(4, 0));
+    l.apply_block(6, 2, &attest(4, 0));
+
+    // Create a pending candidate (nonce 1 with only 2 of 3 vouches) so `candidates` is non-empty.
+    let t1 = transfer(1, 3, 40, 3, 1);
+    l.apply_block(7, 0, &propose(t1));
+    l.apply_block(8, 1, &attest(7, 0));
+
+    let snap = l.encode_snapshot();
+    let mut restored = Ledger::from_snapshot(params.clone(), &genesis, &snap).expect("valid snapshot");
+    assert_eq!(restored.encode_snapshot(), snap, "snapshot encoding must be canonical");
+    assert_eq!(restored.balances(), l.balances());
+    assert_eq!(restored.escrowed(), 250);
+    assert_eq!(restored.total(), 1500);
+    assert_eq!(restored.candidates().count(), 1);
+
+    // Every prefix and every trailing byte must be refused.
+    for cut in 0..snap.len() {
+        assert!(Ledger::from_snapshot(params.clone(), &genesis, &snap[..cut]).is_none(), "prefix {cut} accepted");
+    }
+    let mut extended = snap.clone();
+    extended.push(0);
+    assert!(Ledger::from_snapshot(params.clone(), &genesis, &extended).is_none());
+
+    // Tampering with a balance violates supply conservation and is refused.
+    let mut inflated = snap.clone();
+    // Header (8) + count (4) + first account id (4) -> balance starts at byte 16.
+    inflated[16] = inflated[16].wrapping_add(1);
+    assert!(Ledger::from_snapshot(params.clone(), &genesis, &inflated).is_none());
+
+    // Completing nonce 1 triggers BOTH nonce 1 and queued nonce 2 identically on original and restored.
+    let ev_orig = l.apply_block(9, 2, &attest(7, 0));
+    let ev_rest = restored.apply_block(9, 2, &attest(7, 0));
+    assert_eq!(ev_rest, ev_orig);
+    assert_eq!(restored.encode_snapshot(), l.encode_snapshot());
+    assert_eq!(restored.next_nonce(1), Some(3));
+
+    // Validator::from_parts and install_ledger drop spent requests and keep pending ones.
+    let pending = transfer(1, 2, 10, 3, 3);
+    let mut requests = std::collections::BTreeMap::new();
+    requests.insert((1, 0), open);
+    requests.insert((1, 3), pending);
+    let mut v = Validator::from_parts(0, Ledger::new(params.clone(), &genesis), requests);
+    assert_eq!(v.requests().len(), 2);
+    v.install_ledger(restored);
+    assert_eq!(v.requests().len(), 1);
+    assert_eq!(v.requests().get(&(1, 3)), Some(&pending));
+}

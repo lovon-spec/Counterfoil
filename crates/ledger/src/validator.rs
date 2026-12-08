@@ -35,8 +35,32 @@ impl Validator {
         Self { id, ledger, requests: BTreeMap::new() }
     }
 
+    /// Restore a validator from persisted ledger state and accepted client
+    /// requests. Requests whose nonce is already spent or that do not match
+    /// their key are dropped.
+    pub fn from_parts(id: ValidatorId, ledger: Ledger, mut requests: BTreeMap<(AccountId, u64), Op>) -> Self {
+        requests.retain(|&(sender, nonce), op| {
+            (op.sender(), op.nonce()) == (sender, nonce)
+                && ledger.next_nonce(sender).is_some_and(|next| nonce >= next)
+        });
+        Self { id, ledger, requests }
+    }
+
     pub fn ledger(&self) -> &Ledger {
         &self.ledger
+    }
+
+    /// Accepted client operations still awaiting execution.
+    pub fn requests(&self) -> &BTreeMap<(AccountId, u64), Op> {
+        &self.requests
+    }
+
+    /// Replace the ledger with a verified checkpoint, forgetting any local
+    /// requests whose nonce has already been executed.
+    pub fn install_ledger(&mut self, ledger: Ledger) {
+        self.ledger = ledger;
+        let ledger = &self.ledger;
+        self.requests.retain(|(sender, nonce), _| ledger.next_nonce(*sender).is_some_and(|next| *nonce >= next));
     }
 
     /// An operation arrived on the authenticated channel of account

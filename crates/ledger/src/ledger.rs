@@ -2,7 +2,10 @@
 
 use crate::codec::{decode_block, Entry};
 use crate::{AccountId, Amount, Escrow, EscrowId, Op, Round, ValidatorId, MAX_AMOUNT};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+const SNAPSHOT_MAGIC: [u8; 4] = *b"ITLS";
+const SNAPSHOT_VERSION: u32 = 1;
 
 #[derive(Clone, Debug)]
 pub struct Params {
@@ -364,6 +367,201 @@ impl Ledger {
                 self.close(escrow_id, escrow, beneficiary_amount, from, round, effects)
             }
         }
+    }
+
+    /// Canonical binary snapshot of the entire ledger state (accounts, nonces,
+    /// open escrows, pending candidates and authorized operations). Every
+    /// validator at the same committed round produces identical bytes.
+    pub fn encode_snapshot(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&SNAPSHOT_MAGIC);
+        out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
+
+        out.extend_from_slice(&(self.accounts.len() as u32).to_le_bytes());
+        for (&id, a) in &self.accounts {
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(&a.balance.to_le_bytes());
+            out.extend_from_slice(&a.next_nonce.to_le_bytes());
+        }
+
+        out.extend_from_slice(&(self.escrows.len() as u32).to_le_bytes());
+        for (&id, e) in &self.escrows {
+            out.extend_from_slice(&id.depositor.to_le_bytes());
+            out.extend_from_slice(&id.nonce.to_le_bytes());
+            out.extend_from_slice(&e.beneficiary.to_le_bytes());
+            out.extend_from_slice(&e.arbitrator.to_le_bytes());
+            out.extend_from_slice(&e.amount.to_le_bytes());
+            out.extend_from_slice(&e.expires_at_round.to_le_bytes());
+        }
+
+        let encode_candidate = |out: &mut Vec<u8>, c: &Candidate| {
+            c.op.encode(out);
+            out.extend_from_slice(&c.proposed_in.to_le_bytes());
+            out.extend_from_slice(&(c.attesters.len() as u32).to_le_bytes());
+            for &v in &c.attesters {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        };
+
+        out.extend_from_slice(&(self.candidates.len() as u32).to_le_bytes());
+        for (&(round, index), c) in &self.candidates {
+            out.extend_from_slice(&round.to_le_bytes());
+            out.extend_from_slice(&index.to_le_bytes());
+            encode_candidate(&mut out, c);
+        }
+
+        out.extend_from_slice(&(self.authorized.len() as u32).to_le_bytes());
+        for (&(sender, nonce), c) in &self.authorized {
+            out.extend_from_slice(&sender.to_le_bytes());
+            out.extend_from_slice(&nonce.to_le_bytes());
+            encode_candidate(&mut out, c);
+        }
+
+        out
+    }
+
+    /// Restore a ledger from a canonical snapshot produced by
+    /// [`Self::encode_snapshot`], verifying canonical ordering, bounds,
+    /// account/escrow invariants and conservation of `genesis_balances` supply.
+    pub fn from_snapshot(params: Params, genesis_balances: &[(AccountId, Amount)], bytes: &[u8]) -> Option<Self> {
+        let genesis = Ledger::new(params.clone(), genesis_balances);
+        let expected_supply = genesis.supply;
+        let n_validators = params.validators.len();
+
+        let mut at = 0usize;
+        let take = |at: &mut usize, n: usize| -> Option<&[u8]> {
+            let end = at.checked_add(n)?;
+            let chunk = bytes.get(*at..end)?;
+            *at = end;
+            Some(chunk)
+        };
+        let read_u32 = |at: &mut usize| -> Option<u32> { Some(u32::from_le_bytes(take(at, 4)?.try_into().ok()?)) };
+        let read_u64 = |at: &mut usize| -> Option<u64> { Some(u64::from_le_bytes(take(at, 8)?.try_into().ok()?)) };
+
+        if take(&mut at, 4)? != SNAPSHOT_MAGIC || read_u32(&mut at)? != SNAPSHOT_VERSION {
+            return None;
+        }
+
+        // Accounts (strictly ascending AccountId, exact same account set as genesis).
+        let account_count = read_u32(&mut at)? as usize;
+        if account_count != genesis.accounts.len() {
+            return None;
+        }
+        let mut accounts = BTreeMap::new();
+        let mut prev_id: Option<AccountId> = None;
+        let mut total: u128 = 0;
+        for _ in 0..account_count {
+            let id = read_u32(&mut at)?;
+            if prev_id.is_some_and(|p| id <= p) || !genesis.accounts.contains_key(&id) {
+                return None;
+            }
+            prev_id = Some(id);
+            let balance = read_u64(&mut at)?;
+            let next_nonce = read_u64(&mut at)?;
+            if balance > MAX_AMOUNT {
+                return None;
+            }
+            total = total.checked_add(balance as u128)?;
+            accounts.insert(id, Account { balance, next_nonce });
+        }
+
+        // Open escrows (strictly ascending EscrowId).
+        let escrow_count = read_u32(&mut at)? as usize;
+        let mut escrows = BTreeMap::new();
+        let mut prev_escrow: Option<EscrowId> = None;
+        for _ in 0..escrow_count {
+            let depositor = read_u32(&mut at)?;
+            let nonce = read_u64(&mut at)?;
+            let id = EscrowId { depositor, nonce };
+            if prev_escrow.is_some_and(|p| id <= p) {
+                return None;
+            }
+            prev_escrow = Some(id);
+            let beneficiary = read_u32(&mut at)?;
+            let arbitrator = read_u32(&mut at)?;
+            let amount = read_u64(&mut at)?;
+            let expires_at_round = read_u64(&mut at)?;
+            if !(1..=MAX_AMOUNT).contains(&amount)
+                || !accounts.contains_key(&depositor)
+                || !accounts.contains_key(&beneficiary)
+                || !accounts.contains_key(&arbitrator)
+                || beneficiary == depositor
+                || arbitrator == depositor
+            {
+                return None;
+            }
+            total = total.checked_add(amount as u128)?;
+            escrows.insert(id, Escrow { depositor, beneficiary, arbitrator, amount, expires_at_round });
+        }
+
+        if total != expected_supply {
+            return None;
+        }
+
+        let read_candidate = |at: &mut usize| -> Option<Candidate> {
+            let (op, used) = Op::decode(bytes.get(*at..)?)?;
+            *at += used;
+            let proposed_in = read_u64(at)?;
+            let count = read_u32(at)? as usize;
+            if count == 0 || count > n_validators {
+                return None;
+            }
+            let mut attesters = Vec::with_capacity(count);
+            let mut seen = BTreeSet::new();
+            for _ in 0..count {
+                let v = read_u32(at)?;
+                if v as usize >= n_validators || !seen.insert(v) {
+                    return None;
+                }
+                attesters.push(v);
+            }
+            Some(Candidate { op, attesters, proposed_in })
+        };
+
+        // Pending candidates (strictly ascending (round, index)).
+        let cand_count = read_u32(&mut at)? as usize;
+        let mut candidates = BTreeMap::new();
+        let mut prev_cand: Option<(Round, u32)> = None;
+        for _ in 0..cand_count {
+            let round = read_u64(&mut at)?;
+            let index = read_u32(&mut at)?;
+            if prev_cand.is_some_and(|p| (round, index) <= p) {
+                return None;
+            }
+            prev_cand = Some((round, index));
+            let c = read_candidate(&mut at)?;
+            if c.proposed_in != round || c.attesters.len() >= params.quorum || !accounts.contains_key(&c.op.sender()) {
+                return None;
+            }
+            candidates.insert((round, index), c);
+        }
+
+        // Authorized operations waiting on earlier nonces (strictly ascending (sender, nonce)).
+        let auth_count = read_u32(&mut at)? as usize;
+        let mut authorized = BTreeMap::new();
+        let mut prev_auth: Option<(AccountId, u64)> = None;
+        for _ in 0..auth_count {
+            let sender = read_u32(&mut at)?;
+            let nonce = read_u64(&mut at)?;
+            if prev_auth.is_some_and(|p| (sender, nonce) <= p) {
+                return None;
+            }
+            prev_auth = Some((sender, nonce));
+            let c = read_candidate(&mut at)?;
+            let acc = accounts.get(&sender)?;
+            if (c.op.sender(), c.op.nonce()) != (sender, nonce)
+                || nonce <= acc.next_nonce
+                || c.attesters.len() < params.quorum
+            {
+                return None;
+            }
+            authorized.insert((sender, nonce), c);
+        }
+
+        if at != bytes.len() {
+            return None;
+        }
+        Some(Self { params, accounts, escrows, candidates, authorized, supply: expected_supply })
     }
 
     /// Settle an open escrow: `to_beneficiary` to the beneficiary, the rest
