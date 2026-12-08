@@ -125,35 +125,55 @@ impl Drop for Fleet {
 }
 
 impl Fleet {
+    fn spawn_one(
+        binary: &Path,
+        root: &Path,
+        i: usize,
+        status: Arc<Mutex<Vec<Option<Status>>>>,
+        finals: Arc<Mutex<Vec<Option<String>>>>,
+    ) -> Result<Process, String> {
+        let config = root.join(format!("validator-{i}")).join("validator.conf");
+        let mut child = Command::new(binary)
+            .arg("--config")
+            .arg(&config)
+            .arg("--exit-on-stdin-eof")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot start {}: {e}", binary.display()))?;
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().ok_or("validator has no standard output")?;
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Some(parsed) = parse_status(&line) {
+                    status.lock().unwrap()[i] = Some(parsed);
+                } else if line.starts_with("final ") {
+                    finals.lock().unwrap()[i] = Some(line);
+                }
+            }
+        });
+        Ok(Process { child, stdin })
+    }
+
     fn start(binary: &Path, root: &Path) -> Result<Fleet, String> {
         let status = Arc::new(Mutex::new(vec![None; N]));
         let finals = Arc::new(Mutex::new(vec![None; N]));
         let mut fleet = Fleet { processes: Vec::new(), status: status.clone(), finals: finals.clone() };
         for i in 0..N {
-            let config = root.join(format!("validator-{i}")).join("validator.conf");
-            let mut child = Command::new(binary)
-                .arg("--config")
-                .arg(&config)
-                .arg("--exit-on-stdin-eof")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .map_err(|e| format!("cannot start {}: {e}", binary.display()))?;
-            let stdin = child.stdin.take();
-            let stdout = child.stdout.take().ok_or("validator has no standard output")?;
-            let (status, finals) = (status.clone(), finals.clone());
-            std::thread::spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if let Some(parsed) = parse_status(&line) {
-                        status.lock().unwrap()[i] = Some(parsed);
-                    } else if line.starts_with("final ") {
-                        finals.lock().unwrap()[i] = Some(line);
-                    }
-                }
-            });
-            fleet.processes.push(Some(Process { child, stdin }));
+            let process = Self::spawn_one(binary, root, i, status.clone(), finals.clone())?;
+            fleet.processes.push(Some(process));
         }
         Ok(fleet)
+    }
+
+    /// Start a previously stopped or killed validator again from its persisted
+    /// pads and state on disk.
+    fn restart(&mut self, i: usize, binary: &Path, root: &Path) -> Result<(), String> {
+        self.status.lock().unwrap()[i] = None;
+        self.finals.lock().unwrap()[i] = None;
+        let process = Self::spawn_one(binary, root, i, self.status.clone(), self.finals.clone())?;
+        self.processes[i] = Some(process);
+        Ok(())
     }
 
     fn pid(&self, i: usize) -> u32 {
@@ -275,7 +295,7 @@ fn free_addresses() -> Result<Vec<SocketAddr>, String> {
 fn provision(root: &Path) -> Result<(), String> {
     let sizes = Sizes {
         validator: Geometry { keys: 2, masks: 16_384, enc_bytes: 512 * 1024 },
-        client: Geometry { keys: 2, masks: 4_096, enc_bytes: 256 * 1024 },
+        client: Geometry { keys: 2, masks: 8_192, enc_bytes: 256 * 1024 },
     };
     let accounts: Vec<AccountId> = OPENING.iter().map(|(a, _)| *a).collect();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
@@ -538,9 +558,19 @@ fn run() -> Result<(), String> {
     let after3 = fleet.wait_ledgers("the payment on the three ledgers", |s| s.balances[&ALICE] == 842 && s.balances[&BOB] == 1_042)?;
     row("balances", change(&after2, &after3, &[BOB, ALICE]));
 
+    // ---- Step 4 ----
+    println!("\nStep 4. validator-3 restarts from disk and catches up via checkpoints");
+    let last_of_dead = fleet.status(3).map_or(0, |s| s.pad.total());
+    let catchup_started = Instant::now();
+    fleet.restart(3, &binary, root)?;
+    row("validator-3", format!("process {} restarted from pads and state on disk", fleet.pid(3)));
+    let after4 = fleet.wait_ledgers("validator-3 to catch up to the committee", |s| {
+        s.peers == N - 1 && s.balances == after3.balances && s.escrowed == 0 && s.total == genesis
+    })?;
+    row("caught up", format!("all four validators agree on balances and supply after {} ms", catchup_started.elapsed().as_millis()));
+
     // ---- Summary ----
     println!("\nSummary");
-    let last_of_dead = fleet.status(3).map_or(0, |s| s.pad.total());
     let mut client_pad = PadUsage::default();
     let mut links_checked = 0;
     for client in [alice, bob, custodian, court] {
@@ -551,9 +581,10 @@ fn run() -> Result<(), String> {
             links_checked += 1;
         }
     }
-    let finals: Vec<Status> = (0..3).filter_map(|i| fleet.status(i)).collect();
+    let finals: Vec<Status> = (0..N).filter_map(|i| fleet.status(i)).collect();
     let mut committee_pad = PadUsage::default();
-    for i in 0..3u32 {
+    let mut restarted_pad = PadUsage::default();
+    for i in 0..N as u32 {
         let (clean, line) = fleet.stop(i as usize)?;
         if !clean {
             return Err(format!("validator-{i} exited with an error"));
@@ -568,37 +599,58 @@ fn run() -> Result<(), String> {
             } else {
                 validator_client_dir(root, i, (party & ((1 << 30) - 1)) as AccountId)
             };
-            check_link(&dir, used)?;
-            committee_pad = committee_pad + used;
-            links_checked += 1;
+            if i < 3 {
+                check_link(&dir, used)?;
+                committee_pad = committee_pad + used;
+                links_checked += 1;
+            } else {
+                // validator-3 restarted after a crash, so its pad files also
+                // have its first life plus crash-recovery skip margin erased.
+                let (masks, enc) = (dir.join("tx.masks"), dir.join("tx.enc"));
+                if !erased(&masks, used.mask_bytes)? || !erased(&enc, used.enc_bytes)? {
+                    return Err(format!("consumed pad is still on disk in {}", dir.display()));
+                }
+                restarted_pad = restarted_pad + used;
+                links_checked += 1;
+            }
         }
     }
-    row("validators 0, 1, 2", "stopped when asked, each with exit status 0");
+    row("validators 0..3", "all four stopped when asked, each with exit status 0");
     row("pad consumed", format!("clients {} bytes ({} masks, {} encryption)", client_pad.total(), client_pad.mask_bytes, client_pad.enc_bytes));
     row(
         "",
         format!(
-            "validators 0-2 {} bytes ({} masks, {} encryption); validator-3 about {} before it died",
+            "validators 0-2 {} bytes ({} masks, {} encryption); validator-3 about {} before crash + {} after restart",
             committee_pad.total(),
             committee_pad.mask_bytes,
             committee_pad.enc_bytes,
-            last_of_dead
+            last_of_dead,
+            restarted_pad.total()
         ),
     );
-    row("erased on disk", format!("all {} consumed bytes are zero in the pad files of {links_checked} links,", client_pad.total() + committee_pad.total()));
-    row("", "and in each the next unused mask is intact");
+    row(
+        "erased on disk",
+        format!(
+            "all {} consumed bytes are zero in the pad files of {links_checked} links,",
+            client_pad.total() + committee_pad.total() + restarted_pad.total()
+        ),
+    );
+    row("", "and in each steady link the next unused mask is intact");
 
     let expected: BTreeMap<AccountId, Amount> = [(ALICE, 842), (BOB, 1_042), (CUSTODIAN, 4_584), (COURT, 92)].into();
-    let fees: Amount = (0..N as AccountId).map(|i| after3.balances[&(FEES + i)]).sum();
+    let fees: Amount = (0..N as AccountId).map(|i| after4.balances[&(FEES + i)]).sum();
     for status in &finals {
         let same = expected.iter().all(|(a, b)| status.balances[a] == *b);
-        if !same || status.total != genesis || status.genesis != genesis || status.escrowed != 0 || status.balances != after3.balances {
+        if !same || status.total != genesis || status.genesis != genesis || status.escrowed != 0 || status.balances != after4.balances {
             return Err(format!("a validator ended with a different ledger: {status:?}"));
         }
     }
     row("final balances", expected.iter().map(|(a, b)| format!("{} {b}", name(*a))).collect::<Vec<_>>().join(", "));
-    row("", format!("validators hold {fees} in fees: {}", fee_split(&opening, &after3)));
-    row("supply conserved", format!("{genesis} at genesis = {} in accounts + {fees} in fees + 0 in escrow, on all three ledgers", genesis - fees as u128));
+    row("", format!("validators hold {fees} in fees: {}", fee_split(&opening, &after4)));
+    row(
+        "supply conserved",
+        format!("{genesis} at genesis = {} in accounts + {fees} in fees + 0 in escrow, on all four ledgers", genesis - fees as u128),
+    );
     println!("\nAll checks passed.");
     Ok(())
 }

@@ -27,13 +27,15 @@ What it does:
    pads read from disk, exactly as in `docs/network.md`. The four clients run
    inside the demo process, each with a link to every validator.
 4. Walks through a payment, a bond that its depositor fails to withdraw and
-   an arbitrator then splits, and a payment made after one validator has
-   been killed. Every result it prints is one it has checked: a client-side
+   an arbitrator then splits, a payment made after one validator has been
+   killed, and that validator restarting from disk and catching up via
+   checkpoints. Every result it prints is one it has checked: a client-side
    result is final only after `f + 1` validators sent the same notice, and
    balances are read from every running validator and must agree.
-5. Stops the remaining validators, then checks on disk that every pad byte
-   any party consumed is zero and that the next unused mask is intact, and
-   that balances plus fees equal the genesis supply on every ledger.
+5. Stops all four validators, then checks on disk that every pad byte
+   any party consumed is zero (and that the next unused mask is intact on
+   steady links), and that balances plus fees equal the genesis supply on
+   all four ledgers.
 
 It exits with status 0 only if every check passed.
 
@@ -134,8 +136,6 @@ closes, on SIGTERM and on SIGINT.
 
 ## Limits
 
-- A validator that is killed and started again reconnects but does not
-  catch up (`docs/network.md`). The demo kills one and does not restart it.
 - The ports are chosen by binding and releasing them, so another program
   could take one in between. The demo would then fail to start, not
   misbehave.
