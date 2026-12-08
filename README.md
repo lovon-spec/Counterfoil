@@ -22,21 +22,29 @@ The main components of this repository are structured as follows:
 
 - `crates/primitives`: Prime field arithmetic over Mersenne primes, one-time pad encryption, and Wegman-Carter message authentication codes based on universal hashing. Shamir's secret sharing divides a secret into parts (the shares) from which the secret can be reassembled only when a sufficient number of shares are combined, decoded here with the Berlekamp-Welch algorithm. There are also entropy health tests and a Toeplitz randomness extractor, which being applied to output from a weak entropy source generates a uniformly random output.
 - `crates/pad`: Disk-backed pad store plus implementations of transport protocols (e.g. TCP) for authenticated encryption channels. Like a write-ahead log (where changes are first recorded in the log, which must be written to stable storage, before the changes are written to the database), cursor updates are persisted to stable storage before pad bytes are used, and spent bytes are erased after use.
-- `crates/consensus`: Signature-free consensus engine for Byzantine fault tolerant agreement (Simple-IT with pairwise fingerprints). Currently it only runs against the in-memory simulator, because real network transport has not been hooked up yet.
+- `crates/consensus`: Signature-free consensus engine for Byzantine fault tolerant agreement (Simple-IT with pairwise fingerprints). It runs in the simulator as well as over real TCP via `crates/node`, with round pruning and an idle delay so empty rounds don't eat through pads too fast.
+- `crates/ledger`: Public ledger with quorum-authorized transfers (`q = 2f + 1`), fees, and MAC-authenticated receipts. Also has built-in bonded escrow where any account can act as the arbitrator, including indefinite bonds that a depositor can't withdraw on their own.
+- `crates/node`: Real TCP networking on top of the OTP and Wegman-Carter pad channels, with reliable links that reconnect and resend unacknowledged messages after a drop. This is where the validator and client runtimes live, along with the standalone `counterfoil-validator` binary.
+- `crates/demo`: Local four-validator testnet (`cargo run --bin counterfoil-demo`, using `crates/testkit` test randomness so not for real money). It starts four separate `counterfoil-validator` processes over TCP to test a payment, a custodian bond with an arbitrator ruling, another payment finalizing after one validator gets killed, and pad erasure on disk.
 - `crates/sim` and `crates/testkit`: Testing libraries for running a simulated network and reproducible test randomness. Neither crate is used in release builds (CI fails if a release crate pulls either one in).
 - `spec/`: TLA+ models for the consensus protocol. TLA+ is a formal specification language developed by Leslie Lamport, and since TLA+ specifications are written in a formal language, they are amenable to finite model checking.
-- `docs/`: Developer documentation, such as design documents (`consensus.md`) and the decision log (`decisions.md`).
+- `docs/`: Developer documentation, such as design documents (`consensus.md`, `ledger.md`, `network.md`, `demo.md`) and the decision log (`decisions.md`).
 
 Future work:
 
-- public ledger (accounts, quorum authorization, and fees to validators)
-- real networking
+- validator state persistence and catch-up after a restart (right now only pads survive a restart)
 - public smart contracts
 - a private state layer using secure multi-party computation (MPC), which is a subfield of cryptography with the goal of creating methods for parties to jointly compute a function over their inputs while keeping those inputs private
 
 ## Running checks
 
-Cargo is distributed by default with Rust, so if you've got `rustc` installed locally you probably also have `cargo` installed locally. With `cargo` already installed, you can simply run:
+Cargo is distributed by default with Rust, so if you've got `rustc` installed locally you probably also have `cargo` installed locally. With `cargo` already installed, you can run the local four-validator demo with:
+
+```sh
+cargo run --bin counterfoil-demo
+```
+
+For the tests and other checks, run:
 
 ```sh
 cargo test --workspace
