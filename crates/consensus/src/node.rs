@@ -119,6 +119,14 @@ impl<F: Fingerprinter> Node<F> {
         }
     }
 
+    /// Replace everything queued with one block: what this party will
+    /// propose the next time it leads. An application that builds its block
+    /// from current state calls this whenever that state changes.
+    pub fn set_proposal(&mut self, block: Vec<u8>) {
+        self.pending.clear();
+        self.submit(block);
+    }
+
     pub fn start(&mut self) -> Vec<Output> {
         if self.curr == 0 {
             self.enter(1);
