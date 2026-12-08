@@ -156,3 +156,30 @@ fn sessions_over_tcp_survive_a_restart_and_an_intruder() {
 
     std::fs::remove_dir_all(dir_a.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn a_fingerprint_key_is_stored_beside_the_pads_and_checked_on_load() {
+    use itl_pad::provision::FingerprintKey;
+    use itl_pad::PadError;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("fpkey-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut rng = TestRng::new(5);
+
+    let key = FingerprintKey::generate(&mut rng).unwrap();
+    key.write(&dir).unwrap();
+    let loaded = FingerprintKey::read(&dir).unwrap();
+    assert_eq!(loaded.element(), key.element());
+    assert_ne!(FingerprintKey::generate(&mut rng).unwrap().element(), key.element());
+
+    // An erased, truncated or missing key is refused.
+    std::fs::write(dir.join("fp.key"), [0u8; 16]).unwrap();
+    assert!(matches!(FingerprintKey::read(&dir), Err(PadError::Corrupt(_))));
+    std::fs::write(dir.join("fp.key"), [7u8; 15]).unwrap();
+    assert!(matches!(FingerprintKey::read(&dir), Err(PadError::Corrupt(_))));
+    std::fs::write(dir.join("fp.key"), [0xffu8; 16]).unwrap();
+    assert!(matches!(FingerprintKey::read(&dir), Err(PadError::Corrupt(_))), "not a canonical field element");
+    std::fs::remove_file(dir.join("fp.key")).unwrap();
+    assert!(matches!(FingerprintKey::read(&dir), Err(PadError::Io(_))));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
