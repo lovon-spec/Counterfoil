@@ -30,6 +30,10 @@ pub fn validator_peer_dir(root: &Path, validator: u32, peer: u32) -> PathBuf {
     root.join(format!("validator-{validator}")).join(format!("peer-{peer}"))
 }
 
+pub fn validator_state_dir(root: &Path, validator: u32) -> PathBuf {
+    root.join(format!("validator-{validator}")).join("state")
+}
+
 pub fn validator_client_dir(root: &Path, validator: u32, account: AccountId) -> PathBuf {
     root.join(format!("validator-{validator}")).join(format!("client-{account}"))
 }
