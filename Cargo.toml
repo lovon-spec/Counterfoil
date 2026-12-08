@@ -5,6 +5,7 @@ members = ["crates/primitives", "crates/pad", "crates/consensus", "crates/sim", 
 [workspace.package]
 version = "0.0.0"
 edition = "2021"
+license = "MIT"
 publish = false
 
 [workspace.dependencies]
