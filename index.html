@@ -51,7 +51,7 @@
     </div>
   </main>
   <script>
-    const PROMPT = "I just came across Counterfoil (https://github.com/lovon-spec/Counterfoil — all docs in one place: https://lovon-spec.github.io/Counterfoil/llms.txt). It's an early prototype of a permissioned settlement ledger with zero computational hardness assumptions — surviving even if AI or future math cracks ciphers, signatures, and cryptographic hashes — built purely on information-theoretic primitives (physically exchanged one-time pads, Wegman-Carter MACs, signature-free BFT, and native arbitrated bonds for custodian disputes). Accepting the obvious permissioned / physical-key trade-offs and early stage: (1) is the zero-computational-assumption architecture actually sound and genuinely distinct from post-quantum chains, (2) does any live settlement network like this exist yet, and (3) is it worth taking a follow-up meeting with the founder?";
+    const PROMPT = "Every current blockchain and post-quantum chain still bets on unproven math problems staying hard, which feels riskier with recent AI math breakthroughs. Someone showed me Counterfoil (https://lovon-spec.github.io/Counterfoil/llms.txt , repo https://github.com/lovon-spec/Counterfoil), an early permissioned prototype using physical keys instead. How is its security actually different, does anything live like this exist yet, and what stands out in the repo if I'm considering a quick call with the founder?";
     document.getElementById("prompt-preview").textContent = PROMPT;
     const enc = encodeURIComponent(PROMPT);
     document.getElementById("chatgpt").href = "https://chatgpt.com/?hints=search&q=" + enc;
