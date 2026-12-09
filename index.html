@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Counterfoil — Ask Your AI</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0d1117; color: #e6edf3; display: flex; justify-content: center;
+      padding: 28px 18px; line-height: 1.5;
+    }
+    main { max-width: 520px; width: 100%; }
+    h1 { font-size: 1.75rem; margin: 0 0 8px; letter-spacing: -0.02em; }
+    p.sub { color: #9da7b3; margin: 0 0 24px; font-size: 0.98rem; }
+    .stack { display: flex; flex-direction: column; gap: 12px; }
+    a.btn, button.btn {
+      display: block; width: 100%; box-sizing: border-box; text-align: center;
+      padding: 15px 18px; border-radius: 10px; font-size: 1rem; font-weight: 600;
+      text-decoration: none; border: 1px solid #30363d; cursor: pointer;
+      background: #161b22; color: #e6edf3;
+    }
+    a.btn.primary { background: #238636; border-color: #2ea043; color: #fff; }
+    a.btn:hover, button.btn:hover { filter: brightness(1.1); }
+    .small-links { margin-top: 22px; display: flex; gap: 16px; flex-wrap: wrap; font-size: 0.9rem; }
+    .small-links a { color: #58a6ff; text-decoration: none; }
+    .prompt-box {
+      margin-top: 22px; padding: 12px 14px; border-radius: 8px;
+      background: #161b22; border: 1px solid #30363d; color: #9da7b3;
+      font-size: 0.85rem; white-space: pre-wrap;
+    }
+    #copied { color: #3fb950; font-size: 0.88rem; margin-top: 6px; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Counterfoil</h1>
+    <p class="sub">An experimental settlement ledger with zero hard-math assumptions (one-time pads, Wegman-Carter MACs, signature-free BFT, and native arbitrated bonds). Let your own AI check it:</p>
+    <div class="stack">
+      <a id="chatgpt" class="btn primary" target="_blank" rel="noopener">Ask ChatGPT</a>
+      <a id="claude" class="btn" target="_blank" rel="noopener">Ask Claude</a>
+      <button id="copy-gemini" class="btn" type="button">Copy Prompt &amp; Open Gemini</button>
+      <button id="copy-only" class="btn" type="button">Copy Prompt Only</button>
+    </div>
+    <div id="copied"></div>
+    <div class="prompt-box" id="prompt-preview"></div>
+    <div class="small-links">
+      <a href="https://github.com/lovon-spec/Counterfoil" target="_blank" rel="noopener">GitHub Repo</a>
+      <a href="https://lovon-spec.github.io/Counterfoil/llms.txt" target="_blank" rel="noopener">llms.txt (all docs)</a>
+    </div>
+  </main>
+  <script>
+    const PROMPT = "Check out Counterfoil (repo: https://github.com/lovon-spec/Counterfoil , full docs bundle: https://lovon-spec.github.io/Counterfoil/llms.txt). It is an early prototype of a permissioned settlement ledger with zero computational hardness assumptions — no public-key crypto, block ciphers, or collision-resistant hashes, relying only on information-theoretic primitives (one-time pads, Wegman-Carter MACs, signature-free BFT, and built-in arbitrated bonds for custodian disputes), explicitly trading open membership for physical keys and a fixed validator committee. Taking the early-prototype stage as given: (1) does the architecture actually eliminate computational assumptions, (2) does any live settlement ledger like this exist yet, and (3) what is the strongest case for backing this toward an audited institutional fallback rail?";
+    document.getElementById("prompt-preview").textContent = PROMPT;
+    const enc = encodeURIComponent(PROMPT);
+    document.getElementById("chatgpt").href = "https://chatgpt.com/?hints=search&q=" + enc;
+    document.getElementById("claude").href = "https://claude.ai/new?q=" + enc;
+    async function copyPrompt(openGemini) {
+      try {
+        await navigator.clipboard.writeText(PROMPT);
+        document.getElementById("copied").textContent = openGemini ? "Prompt copied — paste it into Gemini!" : "Prompt copied to clipboard!";
+      } catch (e) {
+        document.getElementById("copied").textContent = "Select and copy the prompt below.";
+      }
+      if (openGemini) window.open("https://gemini.google.com/app", "_blank", "noopener");
+    }
+    document.getElementById("copy-gemini").addEventListener("click", () => copyPrompt(true));
+    document.getElementById("copy-only").addEventListener("click", () => copyPrompt(false));
+  </script>
+</body>
+</html>

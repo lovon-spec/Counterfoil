@@ -1,0 +1,1157 @@
+# Counterfoil — Repository Documentation Bundle (llms.txt)
+
+Repository: https://github.com/lovon-spec/Counterfoil
+License: MIT (https://github.com/lovon-spec/Counterfoil/blob/main/LICENSE)
+Commit: main (all files below are verbatim from the repository).
+
+Direct raw links:
+- https://raw.githubusercontent.com/lovon-spec/Counterfoil/main/README.md
+- https://raw.githubusercontent.com/lovon-spec/Counterfoil/main/docs/decisions.md
+- https://raw.githubusercontent.com/lovon-spec/Counterfoil/main/docs/consensus.md
+- https://raw.githubusercontent.com/lovon-spec/Counterfoil/main/docs/ledger.md
+- https://raw.githubusercontent.com/lovon-spec/Counterfoil/main/docs/network.md
+- https://raw.githubusercontent.com/lovon-spec/Counterfoil/main/docs/demo.md
+- https://raw.githubusercontent.com/lovon-spec/Counterfoil/main/spec/README.md
+- https://raw.githubusercontent.com/lovon-spec/Counterfoil/main/ci/check-release-graph.sh
+
+========================================================================
+FILE: README.md
+URL: https://github.com/lovon-spec/Counterfoil/blob/main/README.md
+========================================================================
+# Counterfoil
+
+An experimental ledger that doesn't rely on any hard math problem. No problem that can be solved with a potential P = NP proof. A cryptosystem has information-theoretic security (also called unconditional security) if it is secure against adversaries with unlimited computing resources and time. No asymmetric encryption, no key exchange, no block or stream ciphers (like AES or ChaCha), and not even hashing. It relies on one-time pads and Wegman-Carter authentication, together with Shamir's secret sharing and a signature-free Byzantine fault tolerant (BFT) consensus protocol.
+
+I started exploring this because AI is making significant advancements on math problems cryptography relies on. It's not about the fear of raw compute brute force attacks anymore, like quantum computers, but that AI just "solves" math because it's too good at puzzles. Pretty much all existing cryptocurrency and banking infra depends on computational hardness assumptions holding up. So I'm currently trying to explore what a fallback ledger would look like if none of those assumptions can be relied on anymore. Counterfoil survives Pessiland and below.
+
+## Trade-offs
+
+Some centralization and trust assumption increases are unavoidable compared to traditional cryptocurrencies:
+
+- A one-time pad requires the use of a single-use pre-shared key that is larger than or equal to the size of the message being sent. The key must be truly random, and it must never be reused in whole or in part. Every pair of parties has to get that shared random secret key to each other in advance (either physically or through quantum key distribution, whose goal is to enable two parties to produce a shared random secret key known only to them), and every message uses up pad bytes.
+- The validator set is fixed and permissioned (`n >= 3f + 1`), unlike a permissionless proof-of-work blockchain like Bitcoin. In practice it is more like a clearing house that stands between member firms to facilitate the exchange of payments.
+- Shared-key message authentication codes give deniable authentication, where the participants themselves can be confident in the authenticity of the messages, but it cannot be proved to a third party after the event (since both parties know the MAC key). You still need a subjective court for things like disputes about custodians spending users' funds, because that's impossible to prove in an OTP-based system.
+
+The name comes from a counterfoil. A page in a chequebook consists of both the cheque itself and a stub or counterfoil that is kept as a record, much like a split tally stick where each party retained one half and the two pieces had to match back together as proof.
+
+## Current state
+
+I have an early AI-built prototype. Claude wrote pretty much all of the code and specs so far, I just had the idea. Keep in mind that there is a lot of key functionality still missing, and none of the cryptography has been audited or reviewed by a cryptographer yet.
+
+The main components of this repository are structured as follows:
+
+- `crates/primitives`: Prime field arithmetic over Mersenne primes, one-time pad encryption, and Wegman-Carter message authentication codes based on universal hashing. Shamir's secret sharing divides a secret into parts (the shares) from which the secret can be reassembled only when a sufficient number of shares are combined, decoded here with the Berlekamp-Welch algorithm. There are also entropy health tests and a Toeplitz randomness extractor, which being applied to output from a weak entropy source generates a uniformly random output.
+- `crates/pad`: Disk-backed pad store plus implementations of transport protocols (e.g. TCP) for authenticated encryption channels. Like a write-ahead log (where changes are first recorded in the log, which must be written to stable storage, before the changes are written to the database), cursor updates are persisted to stable storage before pad bytes are used, and spent bytes are erased after use.
+- `crates/consensus`: Signature-free consensus engine for Byzantine fault tolerant agreement (Simple-IT with pairwise fingerprints). It runs in the simulator as well as over real TCP via `crates/node`, with round pruning and an idle delay so empty rounds don't eat through pads too fast.
+- `crates/ledger`: Public ledger with quorum-authorized transfers (`q = 2f + 1`), fees, and MAC-authenticated receipts. Also has built-in bonded escrow where any account can act as the arbitrator, including indefinite bonds that a depositor can't withdraw on their own.
+- `crates/node`: Real TCP networking on top of the OTP and Wegman-Carter pad channels, with reliable links that reconnect and resend unacknowledged messages after a drop. This is where the validator and client runtimes live, along with the standalone `counterfoil-validator` binary.
+- `crates/demo`: Local four-validator testnet (`cargo run --bin counterfoil-demo`, using `crates/testkit` test randomness so not for real money). It starts four separate `counterfoil-validator` processes over TCP to test a payment, a custodian bond with an arbitrator ruling, another payment finalizing after one validator gets killed, and pad erasure on disk.
+- `crates/sim` and `crates/testkit`: Testing libraries for running a simulated network and reproducible test randomness. Neither crate is used in release builds (CI fails if a release crate pulls either one in).
+- `spec/`: TLA+ models for the consensus protocol. TLA+ is a formal specification language developed by Leslie Lamport, and since TLA+ specifications are written in a formal language, they are amenable to finite model checking.
+- `docs/`: Developer documentation, such as design documents (`consensus.md`, `ledger.md`, `network.md`, `demo.md`) and the decision log (`decisions.md`).
+
+Future work:
+
+- validator state persistence and catch-up after a restart (right now only pads survive a restart)
+- public smart contracts
+- a private state layer using secure multi-party computation (MPC), which is a subfield of cryptography with the goal of creating methods for parties to jointly compute a function over their inputs while keeping those inputs private
+
+## Running checks
+
+Cargo is distributed by default with Rust, so if you've got `rustc` installed locally you probably also have `cargo` installed locally. With `cargo` already installed, you can run the local four-validator demo with:
+
+```sh
+cargo run --bin counterfoil-demo
+```
+
+For the tests and other checks, run:
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets
+./ci/check-release-graph.sh
+./spec/check.sh
+```
+
+`cargo test` runs the tests, and Clippy is a collection of lints to catch common mistakes and improve your Rust code. `./ci/check-release-graph.sh` checks the Cargo dependency graph so test crates or unlisted dependencies don't get into release crates. `./spec/check.sh` runs TLC (needs Java and `tla2tools.jar`); the model checker finds all possible system behaviours up to some number of execution steps, and examines them for violations of desired invariance properties such as safety and liveness.
+
+If you're interested in Counterfoil feel free to test it and make contributions! AI written code and comments etc., are ok, but all human-facing documents should be human-written so that readers have an easier time reading them.
+
+========================================================================
+FILE: docs/decisions.md
+URL: https://github.com/lovon-spec/Counterfoil/blob/main/docs/decisions.md
+========================================================================
+# Decision log
+
+Decisions that depart from, or settle an open point in, the project primer.
+Newest last. Each entry says who decided and why, so it can be revisited.
+
+## D1. Committee sizes (owner, 2026-12-03)
+
+- Public ledger (M0 to M4): `n = 3f + 1`. Development `n = 4`, target `n = 7`.
+- Private layer (M5 onward): `n = 4f + 1`. Development `n = 5`, target `n = 9`.
+
+Why: consensus is specified for partial synchrony, but BGW-style sharing and
+MPC are synchronous protocols. Under delay, a slow honest validator is treated
+as faulty and the complaint step publishes its share, so privacy would depend
+on timing. Perfectly secure sharing that tolerates delay needs `n >= 4f + 1`.
+With `4f + 1` validators, `3f + 1` shares can be awaited and `f` wrong ones
+among them corrected.
+
+## D2. Static corruption in v1 (owner, 2026-12-03)
+
+The mobile adversary is out of scope for v1. The model is: at most `f`
+validators are ever compromised between full re-key ceremonies.
+
+Why: a compromised validator's unused pads with every peer and client are
+known to the attacker, and refreshing Shamir shares does not change that.
+Recovering such a validator means physically re-keying it with everyone.
+Share refresh stays as hygiene; it is not a recovery mechanism.
+
+## D3. Fields (proposed and implemented, not yet confirmed by the owner)
+
+- Authentication: GF(2^127 - 1).
+- Sharing and MPC: GF(2^61 - 1), amounts limited to 56 bits.
+
+Why: Mersenne primes give simple branch-free reduction without carry-less
+multiply hardware. The smaller MPC field halves pad use per multiplication,
+and perfect-security protocols lose nothing from it. Any statistical check
+added later must account for the 2^-61 soundness per repetition.
+
+## D4. MAC definition (implemented)
+
+`hash_k(m) = b_1 k^L + ... + b_L k`, with `b_1` the byte length and the rest
+15-byte chunks. No `k^0` term: with one, shifting that block and the tag
+together forges with certainty. The primer's formula left the lower index
+open.
+
+## D5. Channel behaviour (implemented)
+
+- Sequence numbers strictly increase; there is no reorder window. A reordering
+  adversary can also drop, so nothing is lost, and the receiver keeps no
+  window state.
+- Failed verifications never close a channel. They are counted, and past a
+  threshold (default 2^40) the receiver asks for a hash-key rotation. This
+  replaces the primer's "fail closed on MAC failures above threshold", which
+  would let any network attacker cut a link by injecting garbage.
+- Stored keys and masks are never zero, so an erased slot cannot pass for key
+  material. Cost: each mask is 2^-127 from uniform.
+- A restarting sender skips one extra chunk of sequence numbers so that it
+  lands beyond its receiver's durable ceiling. Both ends must use the same
+  `seq_chunk`.
+- The opening hello of a connection is the one frame sent before the peer
+  has proven anything. It is reused, at the cost of a single mask, until a
+  frame from the peer is accepted, so opening connections cannot drain a pad.
+- A key rotation is requested only while a spare key exists, and a request
+  that cannot be met is ignored. `needs_key_rotation` then stays raised: the
+  relationship has to be re-keyed. The failure count is kept in memory only,
+  so a restart forgets it.
+- Sixteen or more zero bytes of encryption pad are treated as an erased
+  region and refused, as zero keys and masks already were.
+- Erasures reach the medium with the next cursor update, at most a chunk
+  later, or at once with `flush`. After a restart the receiver syncs its
+  first erasure immediately, because that one covers what a power loss may
+  have undone.
+- Pad files are created owner-only, synced before use, and locked while open.
+
+Known limits of the blocking `Session` in `transport.rs`: it sets no
+deadlines and `send` does not read, so a silent peer can hold a channel and
+two ends sending large volumes at once can block each other. It is a test
+and tooling layer; the validator's network layer will replace it.
+
+## D6. Test randomness is isolated by the crate graph (implemented)
+
+The deterministic RNG lives in `itl-testkit`, which release crates may name
+only under `[dev-dependencies]`. `ci/check-release-graph.sh` enforces it, and
+also rejects any dependency not on its allowlist. A cargo feature flag cannot
+give this guarantee, because features can be enabled in release builds.
+
+## D7. Scope of v1 (owner, 2026-12-03)
+
+v1 is the public ledger (M0 to M4) plus public contracts. The private layer
+(Shamir-shared state, MPC) comes later. The MPC field stays GF(2^61 - 1) for
+now and is revisited at the start of M5.
+
+## D8. Economics (owner, 2026-12-03)
+
+A native unit, with transaction fees paid to validators, designed into M4. A
+wrapped-token bridge is a later module.
+
+## D9. Consensus protocol (proposed and implemented, 2026-12-03)
+
+Simple-IT (arXiv 2606.14404), non-speculative, over Bracha reliable broadcast
+with pairwise fingerprints in place of digests. The comparison with TetraBFT
+and Generic Simplex / 1/3-VA, the protocol, and the fingerprint argument are
+in `docs/consensus.md`; the safety properties are model-checked in `spec/`.
+
+Why: its consensus messages name rounds, never content, so the absence of a
+collision-resistant hash is confined to reliable broadcast. It costs one
+message delay over the optimum, which is not this system's bottleneck.
+
+## D10. Ledger rules (proposed and implemented, 2026-12-05)
+
+Design in `docs/ledger.md`. The choices that are not forced:
+
+- A validator vouches for an operation by putting it, or a reference to it,
+  in a block it proposes. No separate attestation messages.
+- Authorization quorum `q = 2f + 1`; a client treats a notice as final after
+  `f + 1` matching ones. Both are the primer's defaults.
+- The fee is split equally among the `q` validators that vouched, with the
+  remainder to the first. There is a minimum fee and no fee market.
+- An operation that fails on execution still uses up its nonce, and pays its
+  fee if the balance covers it.
+- A proposal without a quorum after `16 n` rounds is dropped.
+
+## D11. Native escrow with a pluggable arbitrator (owner, 2026-12-08)
+
+v1 includes a small native escrow and bond mechanism in the ledger, ahead of
+contracts (M6). Requests to the ledger are a fixed set of five operations:
+`Transfer`, `OpenEscrow`, `ReleaseEscrow`, `RefundEscrow`, `ResolveEscrow`.
+Rules and rationale are in `docs/ledger.md`.
+
+Why: with deniable MACs and one-time pads, a dispute with a custodian cannot
+be resolved by mathematics. The ledger can hold money under an arbitrator
+and stay agnostic about who that is; the arbitrator is an ordinary account,
+which later can belong to a contract acting as a court.
+
+Fixed by the owner: the authorization and nonce rules are unchanged; escrow
+ids are `(depositor, nonce)`, with no hash; `expires_at_round == 0` is an
+indefinite bond the depositor cannot withdraw; balances plus open escrows
+equal the genesis supply at every step.
+
+Chosen in implementation, open to change:
+
+- The depositor may not also be the beneficiary or the arbitrator. The
+  beneficiary and the arbitrator may coincide.
+- Escrow operations are judged at execution, so a refused one, even a
+  nonsensical one, uses its nonce and pays its fee. Malformed transfers are
+  still kept out of the log, as before.
+- A depositor may open a timed escrow whose expiry round has already passed;
+  it can then be reclaimed at once.
+
+## D12. README and licence (owner, 2026-12-08)
+
+`README.md` is written by the owner and is not edited by tooling; human-facing
+documents stay hand-written. Files under `docs/` are engineering notes. The
+project is under the MIT licence.
+
+## D13. Network layer (owner scope, 2026-12-08; details chosen in implementation)
+
+`crates/node` runs validators and clients over real TCP with pads on disk.
+Design and measurements are in `docs/network.md`. Choices made while
+building it, open to change:
+
+- `Echo` and `Ready` are always encrypted, as are blocks (`Init`,
+  `Content`), requests and notices. `Pull`, `Commit`, `Raise` and `Accept`
+  carry only a round number and are authenticated without encryption. The
+  codec decides and the receiver enforces it.
+- The reliable link is built on the pad `Channel`, not on the blocking
+  `Session`, which cannot read while it writes.
+- An idle leader waits before proposing an empty block (`idle_delay_ms`).
+  An idle committee still spends pad on every round.
+- Consensus state below 256 rounds under the delivered log is pruned.
+- A restarted validator reconnects but does not catch up; nothing but pads
+  is persisted yet.
+
+## Open
+
+- Consensus over a real network: acknowledged delivery or resending, where
+  fingerprint keys live in the pad, checkpoints and catch-up. See the open
+  points in `docs/consensus.md`.
+- Client inputs through validator-generated masks instead of client-dealt VSS.
+  Needed from M5.
+- Storage medium for pads. Overwriting does not erase on flash or on
+  copy-on-write file systems; production pads need media that write in place.
+- Authorization quorum `q`, receipt threshold, epoch length, key delivery.
+
+========================================================================
+FILE: docs/consensus.md
+URL: https://github.com/lovon-spec/Counterfoil/blob/main/docs/consensus.md
+========================================================================
+# Consensus (M3)
+
+## Choice: Simple-IT with Bracha reliable broadcast, non-speculative
+
+Candidates read: TetraBFT (Yu, Losa, Wang, arXiv 2405.02615), Simple-IT (Yu,
+Villacis, Losa, Xiang, Wang, arXiv 2606.14404), and "Simple and Fast
+Signature-Free Blockchain Consensus" (Losa, Wang, Xiang, Yu, arXiv 2609.32985,
+called Generic Simplex / 1/3-VA below). All three assume `n >= 3f + 1`,
+authenticated channels and partial synchrony, and send O(n^2) messages per view.
+
+| | TetraBFT | Simple-IT (Bracha) | Generic Simplex + 1/3-VA |
+|---|---|---|---|
+| Good-case commit | 5 delays | 4 delays | 3 delays (optimal) |
+| View timeout | 9Δ | 5Δ in the paper, 7Δ here | 7Δ (6Δ variant) |
+| What votes name | values | round numbers only | values, in four message types |
+| Blocks per view | one decided | at most one deliverable | several may be prepared |
+| Multi-shot protocol | informal sketch | fully specified | fully specified |
+| Storage | constant | grows with rounds | grows with views |
+| Lost messages before GST | tolerated | not tolerated | not tolerated |
+| Evidence | TLA+ (single-shot), PODC 2024 | two implementations, 50-node testbed | preprint, proofs only |
+
+Why Simple-IT. This system has no collision-resistant hash, so every place a
+protocol compares or names a value is a place that needs special machinery. In
+Simple-IT the consensus logic never compares content: a round has at most one
+proposal that can be delivered, parents are named by round number, and commit
+votes and timeout flags carry only a round number. Content agreement is
+confined to reliable broadcast, which is exactly where pairwise fingerprints
+fit. In 1/3-VA, values appear in Vote, Commit, Candidate and Ready, a view may
+prepare several blocks, and blocks name parents by hash, so identity would have
+to be rebuilt throughout. TetraBFT's pipelined protocol is only sketched and
+its safety rules are the most intricate of the three.
+
+Cost of the choice: one message delay more than the optimum, and state that
+grows with the number of rounds (see Open points). Latency is not this
+system's bottleneck. The outer structure (rounds, safe parents, disabling) is
+shared with Generic Simplex, so 1/3-VA can replace the inner protocol later.
+
+## The protocol as implemented
+
+`n >= 3f + 1` parties. Rounds are numbered from 1; round 0 is genesis. The
+leader of round `r` is party `(r - 1) mod n`. A quorum is `n - f` parties.
+
+### Round logic (per party)
+
+State: `curr` (starts at 1); per round `proposal[r]` (a parent round and a
+block, set when reliable broadcast delivers), `safe[r]`, `disabled[r]`,
+`committed[r]`; for the current round `voted` and `timed_out`.
+
+`SafeParent(r, r')` holds when `0 <= r' < r`, `safe[r']`, and every round
+strictly between `r'` and `r` is disabled. `safe[0]` is true.
+
+1. **Enter round r.** Set `curr = r`, clear `voted` and `timed_out`, start the
+   round timer (more than `7Δ`, see Timing below). If leader, propose.
+2. **Propose.** Take the highest `r'` with `SafeParent(curr, r')`, pick a
+   block, and reliably broadcast `(curr, r', block)`.
+3. **Mark safe.** When `proposal[r] = (r', b)` and `SafeParent(r, r')`, set
+   `safe[r]`.
+4. **Vote.** When `safe[curr]`, not `timed_out`, not `voted`: send
+   `Commit(curr)` to all, set `voted`.
+5. **Timeout.** When the timer of `curr` fires and not `voted`: raise the
+   timeout flag of `curr`, set `timed_out`.
+6. **Disable.** When the timeout flag of `r` is confirmed, set `disabled[r]`.
+7. **Commit.** On `Commit(r)` from `n - f` parties, set `committed[r]`.
+8. **Deliver.** When `committed[r]` and `safe[r]`: output, in order, the
+   blocks on the parent chain from genesis to `r` not yet output.
+9. **Advance.** When `safe[curr]` and (`voted` or `timed_out`), or when
+   `disabled[curr]`: enter `curr + 1`.
+
+Reliable broadcast and reliable notification run for every round regardless of
+`curr`.
+
+The safety core: a correct party never sends both `Commit(r)` and the timeout
+flag of `r`. A confirmed flag implies `n - 2f` correct parties raised it, a
+commit needs `n - f` votes, and with `n > 3f` these sets share a correct
+party. So no round is both committed and disabled, and the safe-parent rule
+keeps committed rounds on one chain.
+
+### Reliable notification (timeout flag of round r)
+
+1. Raising: broadcast `Raise(r)`.
+2. On `Raise(r)` from `n - f` parties: broadcast `Accept(r)`.
+3. On `Accept(r)` from `f + 1` parties, if not yet sent: broadcast `Accept(r)`.
+4. On `Accept(r)` from `2f + 1` parties: confirm.
+
+### Reliable broadcast with pairwise fingerprints
+
+Bracha's protocol echoes the whole message, or its digest. Here it echoes a
+fingerprint that only the two ends of a channel can compute.
+
+**Fingerprint.** Every pair of validators `{i, j}` shares a secret key
+`k_ij`, a uniform element of GF(2^127 - 1). The fingerprint of content `c`
+between them is the polynomial hash of `mac.rs` under `k_ij`, 16 bytes.
+Content is the canonical encoding of `(round, parent round, block)`.
+
+**Rules for round r at party j.** `known` is the set of contents `j` holds for
+`r`. A fingerprint received from `i` *supports* content `c` when it equals the
+fingerprint of `c` under `k_ij`. Only the first Echo and the first Ready from
+each party count.
+
+1. Leader: send `Init(r, c)` to all.
+2. On the first `Init(r, c)` from the leader: add `c` to `known`, send
+   `Echo(r, fp_jk(c))` to each `k`.
+3. When some `c` in `known` has `ceil((n + f + 1) / 2)` supporting Echoes or
+   `f + 1` supporting Readies, and no Ready was sent: send `Ready(r, fp_jk(c))`
+   to each `k`.
+4. When some `c` in `known` has `2f + 1` supporting Readies: deliver `c`.
+5. **Pull.** When `f + 1` Readies support nothing in `known`: send `Pull(r)`
+   to `f + 1` of their senders. That is enough: one of them is correct, and
+   all correct parties send Ready for the same content.
+6. On `Pull(r)` from `k`, having sent a Ready for `c`: send `Content(r, c)`.
+7. On the first `Content(r, c)` from a pulled party `i`: if `i`'s Ready
+   supports `c`, add `c` to `known`. Later answers from `i` are ignored; `i`
+   knows the pair's key and could otherwise supply any number of contents
+   under one fingerprint.
+
+Rule 5 exists because a Byzantine leader can withhold the content from some
+parties. If any correct party delivers, `f + 1` correct parties sent Ready, so
+a party without the content sees `f + 1` unmatched Readies, pulls, and gets a
+verified copy from a correct one.
+
+**Why this is sound without a hash.** The standard argument needs only that a
+correct party never counts support for content the sender did not mean. A
+Byzantine party, the leader included, does not know `k_ij` for a correct pair,
+so for two different contents it chooses, their fingerprints under `k_ij`
+collide with probability at most `L / p`, where `L` is the block count of the
+longer content. Each failed attempt rules out at most `L` keys, exactly as
+with forgeries against the MAC. Fingerprints travel in encrypted frames, so
+the network learns nothing about `k_ij` from them. Counting mismatches per
+pair and rotating the key past a threshold, as for MAC failures, is not
+implemented yet. Note that an equivocating leader can cause mismatches
+between correct pairs at will, so the count bounds the adversary's attempts;
+it is not evidence against either end of the pair.
+
+**Pad cost.** Echo and Ready each carry 16 bytes, encrypted: 16 bytes of
+encryption pad plus the frame's 16-byte mask. Commit, Raise and Accept carry
+only a round number. The block travels once from the leader to each party,
+and again on a pull: up to `f + 1` extra copies for a party whose Init is
+withheld, or merely arrives after `f + 1` Readies.
+
+**Timing.** Plain Bracha broadcast reaches everyone two delays after the
+first correct delivery. With a pull it takes four (Ready, Pull, Content,
+Ready). The paper's round timer of `(3 + 2)Δ` therefore becomes `(3 + 4)Δ`:
+it must exceed `7Δ`, or a correct leader's block can be orphaned after a
+Byzantine leader withholds content from some parties.
+
+## Formal model
+
+Three TLA+ modules in `spec/`, checked with TLC (`spec/check.sh`):
+
+- `SimpleIT.tla`: the round logic over abstract reliable broadcast and
+  notification. Invariants: a correct party never both votes and times out
+  in a round; no round is both committed and disabled; committed rounds lie
+  on one chain; a committed round is an ancestor of every later safe round
+  (Lemma 3 of the paper).
+- `FingerprintRBC.tla`: the broadcast above, with fingerprint equality
+  modelled as content equality. Agreement, integrity, and totality and
+  validity as liveness properties.
+- `ReliableNotification.tla`: a confirmed flag was raised by at least
+  `n - 2f` correct parties.
+
+The round-logic model assumes exactly what the other two establish. All
+three treat timers as fully asynchronous and let the Byzantine parties add
+`f` to any count for any receiver.
+
+Bounds checked exhaustively: `n = 4, f = 1` throughout (and `n = 7, f = 2`
+for notification); two rounds for the round logic, under every placement of
+the Byzantine leader. Two rounds already contain the dangerous case: round 2
+building on genesis while round 1 commits. Three rounds with the Byzantine
+party leading round 2 were also exhausted (41 million states); the other
+three-round placements and four rounds have not been run to completion. See
+`spec/README.md`.
+Negative controls (a committee of three, and two Byzantine parties against
+thresholds built for one) are reported as violations, as they must be.
+
+## Measurements in the simulator
+
+Good case (all correct, fixed message delay), from
+`crates/consensus/tests/simple_it.rs`:
+
+| | n = 4 | n = 7 |
+|---|---|---|
+| Commit latency | 4 delays | 4 delays |
+| Interval between proposals | 3 delays | 3 delays |
+| Messages per round | 39 | 132 |
+| Pad per round, control messages | 1,284 bytes | 4,494 bytes |
+| Pad per round, block of `B` bytes | 3 x (33 + B) | 6 x (33 + B) |
+
+Control messages are Echo, Ready and Commit between every ordered pair. The
+pad figures assume one frame per message with every body encrypted; batching
+the messages a party sends to the same peer at the same moment would save
+masks. At 1,000 transactions of 100 bytes per second and one block per
+second, block dissemination (about 600 KB per second at n = 7) dwarfs the
+control traffic (about 4.5 KB per second).
+
+Under faults, 330 randomized runs with up to `f` Byzantine parties (silent,
+equivocating with and without withholding, or sending random protocol
+messages), random GST and delays: total order held in every run, and every
+correct party delivered blocks from correct leaders within 30 round timeouts
+of GST. With one Byzantine party too many, the same checker reports a split
+log in every run. `tests/adversarial.rs` adds scripted attacks found in
+review: withholding content so that others must pull, sending Ready to one
+party only, flooding future rounds, and answering a pull more than once.
+
+## Pruning
+
+A party keeps full state for every round from `floor` upward and nothing
+below it, where
+
+    floor = min(last delivered round, current round) - 256
+
+and never moves down. Messages for rounds below `floor` are ignored, so they
+cannot bring pruned state back.
+
+Why nothing below the delivered round `L` is needed for this party's own
+decisions:
+
+- A proposal is safe only if every round between its parent and itself is
+  disabled. Round `L` is committed, and a committed round is never disabled,
+  so no proposal with a parent below `L` can ever become safe here. Safety
+  checks therefore read `safe[L]` and the disabled flags above `L` only.
+- Delivery walks parent links from a newly committed round down to `L`, and
+  stops there.
+- Everything this party owed others for old rounds (its Echo, Ready, Commit,
+  Raise and Accept) was sent when the round was live. The link layer
+  retransmits until acknowledged, so no state is needed to send it again.
+
+What old state is still good for, and why 256 rounds are kept: answering a
+`Pull` from a party that was not given a block. A party that has fallen
+behind works through old rounds one by one and may have to pull their
+contents. Inside the window it can. A party more than 256 rounds behind
+cannot rely on that and needs state transfer, which does not exist yet; the
+4096-round limit on messages for future rounds already implies the same.
+
+The window is counted from the minimum of the delivered and the current
+round, so a party never prunes a round it has not itself passed.
+
+## Idle rounds
+
+Rounds run whether or not anyone has anything to say, and every round costs
+pad. A leader with nothing to propose can be told to wait before proposing
+an empty block (`set_idle_delay`), which caps an idle committee at one round
+per delay. The round timeout must exceed the delay plus seven message
+delays. A leader with something to propose never waits.
+
+## Open points
+
+- **State growth and catch-up.** Old rounds are pruned (see Pruning), which
+  bounds memory but not the catch-up problem. Messages for rounds more than 4096 beyond
+  the current one are ignored, which bounds what a Byzantine party can make
+  a correct one store, but a correct party that falls further behind loses
+  messages it needs. Every round's broadcast and notification
+  stay active forever in the paper. A deployment needs checkpoints: a party
+  that learns a committed prefix from `f + 1` peers can drop older rounds, and
+  a lagging party must be able to jump forward instead of replaying them.
+- **Lost messages.** The protocol assumes every message between correct
+  parties arrives. The link layer in `crates/node` provides that with
+  numbering, acknowledgements and resending (`docs/network.md`), as long as
+  both parties keep their state; a validator that restarts loses it.
+- **Fingerprint keys** are stored with the pads (`fp.key`). They have no
+  rotation path yet.
+- **Block validity** is not checked in M3; blocks are opaque bytes. A
+  Byzantine leader can propose a block that was already delivered and it is
+  delivered again; the paper skips repeats, which needs a record of every
+  delivered block. Removing duplicates is left to execution (M4).
+
+========================================================================
+FILE: docs/ledger.md
+URL: https://github.com/lovon-spec/Counterfoil/blob/main/docs/ledger.md
+========================================================================
+# The public ledger (M4)
+
+Engineering notes. Status: the state machine, the validator logic around it
+and client confirmation exist and run end to end in the simulator on top of
+the real consensus protocol. What M4 still needs is listed at the end.
+
+## Operations
+
+An account asks the ledger for one of five operations. `(sender, nonce)`
+names an operation; an account's operations execute in nonce order and each
+nonce is used once. Every operation carries a fee. Amounts and the total
+supply are below 2^56. Each operation has one canonical binary form:
+fixed-width little-endian fields, between 33 and 45 bytes.
+
+| Operation | Effect |
+|---|---|
+| `Transfer { from, to, amount, fee, nonce }` | Move `amount` |
+| `OpenEscrow { from, beneficiary, arbitrator, amount, fee, expires_at_round, nonce }` | Lock `amount` in a new escrow |
+| `ReleaseEscrow { from, escrow_id, fee, nonce }` | Depositor pays the escrow to the beneficiary |
+| `RefundEscrow { from, escrow_id, fee, nonce }` | The escrow goes back to the depositor |
+| `ResolveEscrow { from, escrow_id, beneficiary_amount, fee, nonce }` | Arbitrator splits the escrow |
+
+## Authorization without signatures
+
+An account cannot sign. What it can do is send the operation to each
+validator over its own authenticated channel with that validator. So each
+validator knows what the account asked *it*, and no validator can prove that
+to another.
+
+A validator says "this account asked me for this" by putting the operation
+in a block it proposes. Consensus delivers the same blocks to everyone, and
+the proposer of a block is known from its round, so the log itself records
+who vouched for what:
+
+- `Propose(op)` is the first appearance of an operation in the log.
+- `Attest(round, index)` vouches for the operation first proposed at that
+  position. Proposing an identical operation again counts the same.
+
+An operation is **authorized** once `q = 2f + 1` distinct validators have
+vouched for it. Up to `f` of them may be lying, so at least `f + 1` honest
+validators received it from its sender. To forge an operation, an attacker
+working with `f` corrupt validators needs the sender's key material at
+`f + 1` honest ones.
+
+No hash is involved. A validator vouches by comparing the operation it was
+sent with the one in the log, field for field, and names it by position.
+
+**One request per nonce.** A validator takes the first operation an account
+sends it under a nonce and ignores any other. Two different operations under
+one nonce would each need `2f + 1` vouchers, `3f + 2` honest vouches in all
+when `f` validators vouch for both, and there are only `2f + 1` honest
+validators. So at most one is authorized; the other is dropped.
+
+## Execution
+
+When an operation is authorized and every earlier nonce of its account has
+executed, it executes, at the same point in the log for every validator. In
+every case the nonce is used up, so a failed operation cannot block the
+account.
+
+| Situation | Result |
+|---|---|
+| Balance below the fee | nothing moves: `CannotPayFee` |
+| Fee paid, operation carried out | `Applied` |
+| Fee paid, balance does not cover the amount | `InsufficientFunds` |
+| Fee paid, operation refused | `Rejected(reason)` |
+
+A proposal that gets no quorum within `16 n` rounds is dropped and leaves
+its nonce free; the sender is told, which is also how an account learns that
+someone proposed an operation in its name.
+
+Two levels of checking. An operation enters the log only if its sender
+exists, its fee is at least the minimum and its nonce is in range; a
+transfer must also be well formed (a real payee, a positive amount). Escrow
+operations are judged when they execute, against the state at that moment,
+because whether they are allowed depends on it. A refused escrow operation
+therefore still uses its nonce and pays its fee, including one whose own
+fields make no sense.
+
+## Escrows and bonds
+
+Disputes between a custodian and its customers cannot be settled by
+mathematics here: MACs are deniable, so nobody can prove to a third party
+what was said. The ledger therefore offers one small native mechanism for
+locking money under an arbitrator, and leaves the judging to whoever the
+parties name.
+
+`OpenEscrow` takes `amount` from the sender and holds it in an escrow
+record. The record's id is `(depositor, nonce)` of the opening operation: no
+hash, never reused, and known to everyone the moment the operation is
+written. The record names three accounts:
+
+- the **depositor**, who opened it;
+- the **beneficiary**, who may receive it;
+- the **arbitrator**, who may split it. Any account can serve. The ledger
+  does not know or care whether it belongs to a person, an institution or,
+  once contracts exist in M6, a contract acting as a court.
+
+The depositor may be neither beneficiary nor arbitrator: as its own judge it
+could take a bond back at will. The beneficiary and the arbitrator may be
+the same account if the parties want that.
+
+Who can close an open escrow, and how:
+
+| Who | Operation | When | Beneficiary gets | Depositor gets |
+|---|---|---|---|---|
+| Depositor | `ReleaseEscrow` | any time | all | nothing |
+| Beneficiary | `RefundEscrow` | any time | nothing | all |
+| Depositor | `RefundEscrow` | `expires_at_round > 0` and the executing round has reached it | nothing | all |
+| Arbitrator | `ResolveEscrow` | any time, `beneficiary_amount <= amount` | `beneficiary_amount` | the rest |
+
+`expires_at_round == 0` means the depositor can never take the money back on
+its own. That is the security bond of a custodian: it stays locked until the
+beneficiary lets it go or the arbitrator rules. A ruling can award
+everything (a full slash), a part, or nothing (dismissal).
+
+The "executing round" is the round of the block in which the operation
+executes, which every validator agrees on.
+
+Closing removes the record, so an escrow settles exactly once. If a release
+and a ruling race, whichever executes first wins and the other is refused
+with `NoSuchEscrow`; it pays its fee and moves nothing.
+
+Refusals: `InvalidParameters` (nothing to lock, an unknown party, the
+depositor in a second role), `NoSuchEscrow`, `NotAuthorized` (the sender does
+not hold the role), `NotExpired` (a depositor's refund too early, or on an
+indefinite bond), `AmountExceedsEscrow`.
+
+## Supply
+
+`sum of balances + sum of open escrows == genesis supply`, always. Fees
+move, escrows lock and unlock, nothing is minted or burned. The ledger
+recomputes the sum after every execution in debug builds, and the tests
+check it after every block.
+
+## Fees
+
+Every operation carries a fee of at least `min_fee`. On execution the fee is
+split equally among the `q` validators that vouched, and the units that do
+not divide go to the first of them. Paying the vouchers rewards being
+available, and gives no validator a reason to hold an operation back. Fees
+also price the pad that an operation costs the committee.
+
+A corrupt validator can vouch for operations it was never sent and collect a
+share. That is within the fault model and costs the sender nothing extra.
+
+## Notices
+
+After execution each validator tells the accounts concerned, over each
+account's authenticated channel:
+
+| Notice | To |
+|---|---|
+| `Receipt { op, outcome, round }` | the sender |
+| `Credit { op, round }` | the payee of an applied transfer |
+| `EscrowOpened { id, escrow, round }` | the beneficiary and the arbitrator |
+| `EscrowClosed { id, to_beneficiary, to_depositor, by, round }` | the escrow's parties other than the one who acted |
+| `Expired { op }` | the sender of a dropped proposal |
+
+A client treats a notice as final when `f + 1` validators have sent the same
+one: at least one is honest, and an honest validator reports only what the
+agreed log contains. Notices are authenticated by MAC, so they convince the
+client and no third party. That is exactly why disputes need an arbitrator.
+
+## Measurements in the simulator
+
+`crates/ledger/tests/payments.rs`, message delays up to one unit:
+
+| Committee | Payment final at the payer |
+|---|---|
+| n = 4, all correct | 6 delays after the request |
+| n = 4, one Byzantine | 6 to 7 |
+| n = 7, two Byzantine | 13 |
+
+(The Byzantine validators in the tests vouch for everything at once, which
+speeds things up.) They also propose thefts, forge releases and rulings in
+other accounts' names, replay every executed operation and send false
+notices; none of it has any effect.
+
+`crates/ledger/tests/escrow_sim.rs` runs one scenario on the same three
+committees: a trade escrow released, one refunded by its beneficiary, a
+timed escrow reclaimed too early and then after expiry, an indefinite bond
+its depositor cannot withdraw, an outsider trying all three ways to settle
+it, an arbitrator splitting it, and a release racing a ruling.
+
+The latency is dominated by waiting for `q` different leaders. Consecutive
+leaders vouch in consecutive rounds without waiting for the earlier block
+to commit: a second proposal of the same operation counts as a vouch. (An
+earlier version made a leader skip a block whose bytes matched one already
+on the uncommitted chain, which cost a full rotation; these figures were 10
+to 11, 8 and 19 then.)
+
+Over real TCP with pads on disk, a payment at n = 4 was final 58 to 85 ms
+after the request and cost the payer 212 bytes of pad. `docs/network.md`
+has the measurements and what an idle committee spends.
+
+## Still to do in M4
+
+- A testnet across machines. Validators already run as separate processes
+  over real TCP and pad channels on one machine (`docs/network.md`,
+  `docs/demo.md`).
+- State that survives a validator restart, or state transfer.
+- Opening accounts after genesis, and how validator fee accounts and the
+  minimum fee are set and changed.
+- A supply audit that an outside auditor can check, not just each validator.
+- Checkpoints, so that executed history and consensus state can be dropped.
+  Open escrows are part of the state a checkpoint must carry.
+
+========================================================================
+FILE: docs/network.md
+URL: https://github.com/lovon-spec/Counterfoil/blob/main/docs/network.md
+========================================================================
+# The network layer and the processes (M4)
+
+Engineering notes for `crates/node`. Standard library only: `std::net`
+sockets and `std::thread`, no async runtime, no external crate.
+
+## Shape
+
+A validator is a set of threads in one process:
+
+- **One driver thread** owns the consensus node and the ledger and handles
+  one event at a time: a message from a peer, a request from a client, a
+  timer. Their logic is the same single-threaded state machine as in the
+  simulator.
+- **One link per peer validator and per client**, each with a reading
+  thread and a writing thread.
+- **One accepting thread** on the listening socket.
+
+A client is a link to every validator and a thread that counts matching
+notices.
+
+Among validators the lower id dials the higher. Clients always dial. The
+accepting side reads the first frame of a new connection, takes the sender
+id from its header to pick the link, and hands the connection over; the
+link's handshake then checks the claim against that party's pad.
+
+Key material lives under one directory (`deploy`):
+
+    <root>/validator-<i>/peer-<j>/      pads and fp.key shared with validator j
+    <root>/validator-<i>/client-<a>/    pads shared with the client of account a
+    <root>/client-<a>/validator-<i>/    the client's copy
+
+`fp.key` is the pair's fingerprint key for reliable broadcast: one nonzero
+field element, the same at both ends, created with the pads, wiped from
+memory on drop. It is not consumed; rotating it is not implemented.
+
+## What is on the wire
+
+Every channel frame is authenticated with a Wegman-Carter MAC under a
+one-time mask (16 bytes of pad). A frame's body is either encrypted with
+one-time pad, byte for byte, or sent in the clear. Inside the body:
+
+| Channel type | Body |
+|---|---|
+| consensus | 4-byte link number, then the consensus message |
+| request | 4-byte link number, then one ledger operation |
+| notice | 4-byte link number, then one notice |
+| sync | 32 bytes of link bookkeeping, in the clear |
+
+All encodings are fixed-width little-endian with explicit lengths. Decoders
+check every bound and refuse trailing bytes.
+
+**Which messages are encrypted** is decided by the codec, not by the
+sender, and enforced at the receiver: a message that had to be encrypted
+and arrives in the clear is refused and counted.
+
+| Message | Encrypted | Why |
+|---|---|---|
+| `Echo`, `Ready` | always | They carry pairwise fingerprints. Seen in the clear, a fingerprint would leak information about the pair's key. |
+| `Init`, `Content` | yes, in v1 | They carry blocks. Ledger contents stay off the wire, at one pad byte per block byte and recipient. |
+| `Pull`, `Commit`, `Raise`, `Accept` | no | A round number and nothing else. Authenticated only, which saves 13 bytes of pad each. |
+| client requests, notices | always | An account's operations and receipts are its own business. |
+
+Leaving blocks in the clear would save pad on a public ledger, since
+validators see everything anyway; it would also show the whole ledger to
+anyone on the path. v1 keeps them encrypted, as the primer asks.
+
+## Reliable links
+
+Consensus assumes a message between two correct parties is never lost for
+good. TCP does not give that across a broken connection, and the pad
+channel refuses anything older than its newest frame. The link closes the
+gap:
+
+- Each message gets a number, per link and direction, sent with it.
+- The receiver delivers in order, exactly once, and reports the next number
+  it expects in a `sync` frame: when a connection starts, after every 64
+  messages, and after 25 ms of quiet.
+- The sender keeps a message until it is acknowledged. After a reconnect it
+  sends again only what was not, each time under a fresh frame with a new
+  mask and new pad. Acknowledged messages are dropped and never resent.
+- The dialing side reconnects for as long as the link lives. Each new
+  connection starts with the pad channel's hello exchange, which also
+  brings the two ends' pad positions back in step.
+
+A party that restarts loses its numbering, so each incarnation has an epoch.
+A `sync` carries the sender's epoch and the peer's epoch as the sender knows
+it; numbers in it count only if it names the receiver's current epoch. When
+a peer appears with a new epoch, both directions start from zero and what
+is still held is sent again. Delivery is exactly-once while both ends stay
+up, and at-least-once across a receiver's restart.
+
+One thread per link seals and writes, in that order, so frames reach the
+socket in mask order. Another reads. A slow peer therefore cannot stall its
+own acknowledgements, and two ends sending large volumes at each other
+cannot block each other. The link sits on the pad `Channel` directly: the
+blocking `Session` in `itl-pad` cannot read while it writes.
+
+Up to 100,000 unacknowledged messages are held for a peer that is away;
+beyond that the oldest are given up, and the peer is told so on return.
+
+## Pad cost, measured
+
+Four validators and their clients on localhost TCP, pads in files, from
+`crates/node/tests/tcp.rs`. Figures are sums over every party's sending
+side.
+
+| What | Pad |
+|---|---|
+| One round with nothing to say | about 1,590 bytes |
+| The payer's side of a payment (the request to four validators) | 212 bytes: 64 of masks, 148 of encryption pad |
+| A payment, start to finality, including the 4 to 5 rounds it rode in | 6,800 to 8,200 bytes |
+| A bond opened, a refused refund and a ruling, including 11 to 12 rounds | 20,800 to 21,900 bytes |
+
+Where an idle round's 1,590 bytes go: three `Init` frames (41 bytes each),
+twelve `Echo` and twelve `Ready` (45 each, of which 29 are encryption pad),
+twelve `Commit` (16 each, masks only), and about a dozen `sync` frames.
+
+What a payment adds on top of the rounds it rides in, by construction: the
+request (212), the 34-byte entry in three leaders' blocks sent to three
+peers each (306), a receipt and a credit notice from each of four
+validators (500), and a few `sync` frames on the client links: roughly
+1,100 bytes. The test's own estimate, which subtracts idle rounds measured
+separately, came out lower (300 to 500 bytes) and is not reliable to better
+than that.
+
+So at this committee size the rounds dominate, not the payments. A payment
+was final 58 to 85 ms after the request in these runs.
+
+**Idle cost.** Rounds run whether or not anyone has anything to say. The
+tests use an idle delay of 40 ms, which is about 40 KB of pad per second
+for the committee. A deployment would set it much higher: at one round per
+second, an idle four-validator committee spends about 140 MB of pad a day.
+A way to stop rounds entirely while idle does not exist yet.
+
+## Faults, tested
+
+`crates/node/tests/tcp.rs` and `tests/link.rs` watch every frame every
+party seals and fail if a mask or a pad byte is ever used twice.
+
+- Every connection of one validator is cut while a payment is in flight:
+  links reconnect, the payment settles.
+- One validator is stopped: the other three are a quorum and payments
+  settle, more slowly, because the rounds it should have led time out.
+- It is started again from its pads on disk: its channels resume beyond
+  everything its first life used, and all its links come back.
+- On a single link cut five times under load, every message arrived exactly
+  once and in order, and 144 of 4,100 had to be sent a second time.
+
+## Limits
+
+- **A restarted validator does not catch up.** It keeps its pads, not its
+  consensus or ledger state, and there is no state transfer. After a restart
+  it reconnects and relays, but takes no part in decisions. Persisting state
+  or transferring it is the next piece of work here.
+- **No deadlines beyond the handshake and writes** (5 seconds each). A peer
+  that goes silent without closing its connection is not detected by the
+  link; consensus timers cover the consequences.
+- **Fingerprint keys do not rotate**, and mismatches are not counted.
+- **The idle cost** above.
+- **Separate processes exist only on one machine so far.** The tests here
+  run all parties as threads of one process over real sockets;
+  `counterfoil-validator` runs a validator as its own process, and the demo
+  starts four of them on localhost (`docs/demo.md`).
+
+========================================================================
+FILE: docs/demo.md
+URL: https://github.com/lovon-spec/Counterfoil/blob/main/docs/demo.md
+========================================================================
+# The localhost demo and the validator binary
+
+Engineering notes for `crates/demo` and for the `counterfoil-validator`
+binary in `crates/node`.
+
+## Running the demo
+
+    cargo run --bin counterfoil-demo
+
+From the repository root. It takes a few seconds and needs nothing but a
+Rust toolchain. Options, after `--`:
+
+| Option | Effect |
+|---|---|
+| `--dir <path>` | Put pads and configuration in `<path>` (which must be empty or absent) and keep them |
+| `--keep-dir` | Keep the temporary directory instead of removing it |
+| `--validator <binary>` | Use this `counterfoil-validator` instead of building one. The environment variable `COUNTERFOIL_VALIDATOR` does the same |
+
+What it does:
+
+1. Provisions pads for four validators (`n = 4`, `f = 1`, authorization
+   quorum 3, finality at 2 matching notices) and four accounts: `alice`,
+   `bob`, `custodian`, `court`.
+2. Asks the system for four free localhost ports and writes each validator's
+   configuration file.
+3. Starts four `counterfoil-validator` processes. They talk over TCP with
+   pads read from disk, exactly as in `docs/network.md`. The four clients run
+   inside the demo process, each with a link to every validator.
+4. Walks through a payment, a bond that its depositor fails to withdraw and
+   an arbitrator then splits, and a payment made after one validator has
+   been killed. Every result it prints is one it has checked: a client-side
+   result is final only after `f + 1` validators sent the same notice, and
+   balances are read from every running validator and must agree.
+5. Stops the remaining validators, then checks on disk that every pad byte
+   any party consumed is zero and that the next unused mask is intact, and
+   that balances plus fees equal the genesis supply on every ledger.
+
+It exits with status 0 only if every check passed.
+
+**The demo is not a deployment.** Its pads come from a seeded test
+generator, on the same machine that uses them. That is the one thing a real
+deployment must never do. The crate depends on `itl-testkit` for this and is
+therefore not a release crate: `ci/check-release-graph.sh` does not list it,
+and nothing it links can end up in a validator.
+
+The demo starts validators with their standard input and output attached
+to it. Each validator stops when its input closes, so if the demo dies for
+any reason, including being killed, the validators go with it. A drop
+guard also kills any that are still running when the demo returns.
+
+To find the validator binary, the demo runs `cargo build -p itl-node --bin
+counterfoil-validator` for its own profile and target directory, which does
+nothing when the binary is current, and then uses the binary next to
+itself.
+
+## The validator binary
+
+    counterfoil-validator --config <file> [--exit-on-stdin-eof]
+
+One validator as one process. It opens the pads and fingerprint keys that
+already exist under its deployment directory. It contains no random number
+generator and creates no key material.
+
+It stops on SIGINT or SIGTERM and, with `--exit-on-stdin-eof`, when its
+standard input closes. Stopping means: end the consensus and ledger thread,
+close every link, make pad erasures durable, print the last lines, exit
+with status 0. The signal handler is the binary's only `unsafe` code: two
+calls to the C library's `signal`, with a handler that sets an atomic flag.
+
+### Configuration file
+
+Plain text, one `key = value` per line, `#` starts a comment. Parsed by
+`itl_node::config`, with no external crate.
+
+    id = 0
+    tolerated_faults = 1
+    root = /var/lib/counterfoil
+    validator = 127.0.0.1:7000
+    validator = 127.0.0.1:7001
+    validator = 127.0.0.1:7002
+    validator = 127.0.0.1:7003
+    fee_account = 900
+    fee_account = 901
+    fee_account = 902
+    fee_account = 903
+    account = 100 1000
+    account = 101 500
+    min_fee = 1
+    round_timeout_ms = 2000
+    idle_delay_ms = 200
+
+| Key | Meaning |
+|---|---|
+| `id` | Which validator this is; it listens on its own `validator` address |
+| `tolerated_faults` | `f`. There must be at least `3f + 1` validators |
+| `root` | The deployment directory (layout in `docs/network.md`) |
+| `validator` | One per validator, in id order: where it listens |
+| `fee_account` | One per validator, in id order: where its fees go |
+| `account` | A client account and its opening balance. The validator shares pads with it |
+| `min_fee` | Smallest fee an operation may carry |
+| `round_timeout_ms` | Consensus round timer. Must exceed the idle delay plus seven message delays |
+| `idle_delay_ms` | How long a leader with nothing to propose waits. Sets what an idle committee spends in pad |
+
+`validator`, `fee_account` and `account` repeat; every other key appears
+exactly once. An unknown key, a repeated key, a missing key or a malformed
+value is an error naming the line. The file holds no secrets.
+
+Every validator of a committee must be given the same validators, fee
+accounts, accounts and `min_fee`: together they are the genesis.
+
+### Output
+
+On standard output, none of it secret:
+
+- `ready id=… listen=… pid=…` once listening.
+- `status round=… height=… peers=… total=… genesis=… escrowed=… pad_peers=masks:enc pad_clients=masks:enc balances=account:balance,…`
+  about ten times a second.
+- `final id=… links=party:masks:enc,…` when it stops: the pad each link
+  consumed by sending, final because nothing is sent any more.
+
+The demo reads these to show balances and pad consumption. They are a
+convenience for an operator on the same machine, not an authenticated
+channel; what a client relies on is the `f + 1` matching notices it
+receives over its own pad channels.
+
+## Testing
+
+`crates/demo/tests/demo.rs` runs the real demo binary, which starts the
+four real validator processes, and requires exit status 0, the expected
+lines of the walkthrough and summary, and that no validator process is left
+running. It then starts one validator alone from the pads the demo left and
+checks that it exits with status 0 and a `final` line when its input
+closes, on SIGTERM and on SIGINT.
+
+## Limits
+
+- A validator that is killed and started again reconnects but does not
+  catch up (`docs/network.md`). The demo kills one and does not restart it.
+- The ports are chosen by binding and releasing them, so another program
+  could take one in between. The demo would then fail to start, not
+  misbehave.
+- Everything runs on one machine, with messages delivered in well under a
+  millisecond. Latencies printed by the demo say nothing about a wide-area
+  deployment.
+
+========================================================================
+FILE: spec/README.md
+URL: https://github.com/lovon-spec/Counterfoil/blob/main/spec/README.md
+========================================================================
+# Formal models
+
+TLA+ specifications of the consensus protocol in `docs/consensus.md`,
+checked with the TLC model checker.
+
+| Module | What it models | What is checked |
+|---|---|---|
+| `SimpleIT.tla` | Round logic over abstract reliable broadcast and notification | No correct party both votes and times out in a round; no round is both committed and disabled; committed rounds lie on one chain; a committed round is an ancestor of every later safe round |
+| `FingerprintRBC.tla` | Reliable broadcast with fingerprints and content pulls, one round | Agreement on delivered and on readied content; integrity with a correct leader; totality and validity as liveness properties |
+| `ReliableNotification.tla` | Notification of one timeout flag | A confirmed flag was raised by at least N - 2F correct parties |
+
+`SimpleIT.tla` assumes exactly the two properties the other modules check:
+uniqueness of broadcast and validity of notification. `FingerprintRBC.tla`
+in turn assumes that fingerprints of different contents do not collide
+between correct parties, which is the probabilistic argument in
+`docs/consensus.md`, tested against the real hash in `crates/primitives`.
+
+All models fold the F Byzantine parties into the thresholds: they may add F
+to any count, for any receiver, at any time. Timers are fully asynchronous.
+
+## Running
+
+```
+./check.sh            # standard set
+DEEP=1 ./check.sh     # also four rounds; much longer
+```
+
+Needs Java and `tla2tools.jar` (`brew install openjdk`, then download the jar
+from the tlaplus/tlaplus releases page into `~/.local/share/tla/`).
+
+Each configuration is listed with whether it is expected to pass. Two are
+negative controls, which must fail with a named violation: the round logic
+with a committee of three (N = 3, F = 1), and the broadcast with two
+Byzantine parties against thresholds built for one. A third checks that the
+round-logic model can actually commit.
+
+## Results (2026-12-03, TLC 2.19)
+
+| Configuration | Result | Distinct states |
+|---|---|---|
+| `ReliableNotification_4`, `_7` | pass | 148; 8,464 |
+| `FingerprintRBC_ByzLeader`, `_CorrectLeader` | pass, including liveness | 4,024; 1,480 |
+| `FingerprintRBC_TooManyByzantine` | Agreement violated, as intended | 765 |
+| `SimpleIT_2_ByzFirst`, `_ByzSecond`, `_ByzNever` | pass, exhaustive | 287,597; 421,058; 277,605 |
+| `SimpleIT_3_ByzSecond` | pass, exhaustive (about 8 minutes) | 41,186,010 |
+| `SimpleIT_3_TooFewParties` | NoCommitAndDisable violated, as intended | 139 |
+| `SimpleIT_3_Reachability` | last round commits, as intended | 98,804 |
+
+Not yet run to completion: the other three-round leader placements and the
+four-round configurations (`DEEP=1`).
+
+========================================================================
+FILE: ci/check-release-graph.sh
+URL: https://github.com/lovon-spec/Counterfoil/blob/main/ci/check-release-graph.sh
+========================================================================
+#!/usr/bin/env bash
+# Guards the dependency graph of every crate that ships in a validator or
+# client binary. Fails if such a crate can reach, through normal or build
+# dependencies:
+#
+#   * the deterministic test RNG or the simulator, or
+#   * any crate that is not on the allowlist below.
+#
+# The second rule is how the hard rule is enforced mechanically: no cipher,
+# hash, signature or TLS library can enter a security path without someone
+# editing this file. Add a release crate to RELEASE_CRATES when it is created.
+#
+# counterfoil-demo is deliberately not on the list: it generates its pads with
+# the test RNG and exists only to show the system running on one machine.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+RELEASE_CRATES=(itl-primitives itl-pad itl-consensus itl-ledger itl-node)
+ALLOWED='^(itl-primitives|itl-pad|itl-consensus|itl-ledger|itl-node) '
+
+status=0
+for crate in "${RELEASE_CRATES[@]}"; do
+  # Every feature and every target, so nothing can hide behind a flag or a cfg.
+  deps=$(cargo tree -p "$crate" -e normal,build --all-features --target all --prefix none | sort -u)
+  bad=$(grep -Ev "$ALLOWED" <<<"$deps" || true)
+  if [[ -n "$bad" ]]; then
+    echo "error: $crate has dependencies that are not allowed in a release build:" >&2
+    sed 's/^/    /' <<<"$bad" >&2
+    status=1
+  fi
+done
+[[ $status -eq 0 ]] && echo "release dependency graph is clean: ${RELEASE_CRATES[*]}"
+exit $status
+
