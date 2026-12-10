@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Survey · Sheet V · Autumn 2026</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 540px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>window.PLATE = { H: 540, FPS: 30 };</script>
+<script src="../engine.js"></script>
+<script src="kit.js"></script>
+<script src="world.js"></script>
+<script>
+'use strict';
+// Sheet V. The record of autumn 2026, pinned up in order: what was published,
+// what was rumoured, what was officially said and what was only reported. Each
+// slip carries a stamp, and every quotation is verbatim from its source
+// (the sources are listed in docs/survey-sources.md).
+// Below the slips the survey shows what each event did to the ground.
+
+const T = { b2: 7.4, b3: 15.8, b4: 23.4, b5: 31.6, b6: 40.0, b7: 48.0, b8: 57.0, b9: 65.4, b10: 73.8, dur: 82.4 };
+const CAPTIONS = [
+  [0, 'A quantum computer is the threat everyone planned for. The other way to lose a bet needs only a better idea.'],
+  [T.b2, 'In 2026 the ideas began to come from machines. In July an AI model broke a post-quantum candidate; in September AI agents set two factoring records.'],
+  [T.b3, 'In October machine-written proofs overturned a long-held belief about how hard some problems must be. Nothing in use was touched.'],
+  [T.b4, 'By mid-November rumours were everywhere: a lab had broken elliptic-curve signatures, could factor quickly, had proved P = NP.'],
+  [T.b5, 'On 30 November Anthropic published what its models had found about lattices, the new ground: a quantum attack, at a cost its reviewers called galactic.'],
+  [T.b6, 'Two days later the US government said the labs had disclosed something else, about cryptography already in use.'],
+  [T.b7, 'That night the head of Cloudflare, who had been briefed, was blunter. One of his replies was deleted within hours.'],
+  [T.b8, 'On 5 December Anthropic and OpenAI confirmed it: each had separately found weaknesses in deployed cryptography. The methods are withheld.'],
+  [T.b9, 'Which locks is not official. Press reports, and the NSA’s own checklist, point to the 256-bit elliptic curves.'],
+  [T.b10, 'So old ground was weakened by mathematics, with no quantum computer in sight. The official advice: move to the new locks now. The reviewers add: use two kinds at once.'],
+];
+
+// ------------------------------------------------------------- the ribbon
+// A calendar along the top. July to October is compressed; the three weeks
+// from 15 November are drawn out, because that is where the events are.
+const RX = { JUL: 96, SEP: 168, OCT: 240, N15: 338, N21: 398, N24: 440, N30: 520, D2: 596, D3: 664, D5: 744, D7: 820, D9: 884 };
+const TICKS = [['JUL', 'JUL'], ['SEP', 'SEP'], ['OCT', 'OCT'], ['N15', '15 NOV'], ['N24', '24'], ['N30', '30'], ['D2', '2 DEC'], ['D3', '3'], ['D5', '5'], ['D7', '7'], ['D9', '9']];
+const RY = 102;
+const RIDE = [[0, 'JUL'], [T.b2, 'JUL'], [T.b2 + 4.0, 'SEP'], [T.b3, 'OCT'], [T.b4, 'N15'], [T.b4 + 4.5, 'N24'], [T.b5, 'N30'], [T.b6, 'D2'], [T.b7, 'D3'], [T.b8, 'D5'], [T.b9, 'D7'], [T.b10, 'D9'], [T.dur, 'D9']];
+function ribbon(t, dots) {
+  const a = seg(t, 0.3, 1.5), x1 = lerp(60, 912, eio(a));
+  if (a <= 0) return;
+  ctx.save(); ctx.beginPath(); ctx.rect(40, RY - 20, x1 - 40, 44); ctx.clip();
+  shadowOn(1.5, 2, 0.12); fillRR(60, RY - 4, 852, 8, 2, C.tape); shadowOff();
+  fillRR(60, RY - 4, 852, 8, 2, null, css(C.tapeEdge), 0.8);
+  // the change of scale, as a fold in the tape
+  ctx.fillStyle = C.paper; ctx.beginPath(); ctx.moveTo(283, RY - 7); ctx.lineTo(291, RY + 7); ctx.lineTo(297, RY + 7); ctx.lineTo(289, RY - 7); ctx.closePath(); ctx.fill();
+  line(283, RY - 7, 291, RY + 7, css(C.tapeEdge), 0.9); line(289, RY - 7, 297, RY + 7, css(C.tapeEdge), 0.9);
+  for (const [k, label] of TICKS) {
+    line(RX[k], RY - 4, RX[k], RY + 4, ink(0.5), 0.9);
+    text(label, RX[k], RY + 13, `600 8.5px ${FONT.sans}`, ink(0.62), 'center', 'middle', 0.8);
+  }
+  for (const [k, color, at] of dots) { const s = eback(seg(t, at, at + 0.35)); if (s > 0) { circle(RX[k], RY, 4.6 * s, color, 'rgba(251,246,234,0.95)', 1.2); } }
+  ctx.restore();
+  // the rider: today's date in the story
+  let rx = RX.JUL;
+  for (let i = 1; i < RIDE.length; i++) if (t >= RIDE[i - 1][0]) rx = lerp(RX[RIDE[i - 1][1]], RX[RIDE[i][1]], eio(seg(t, RIDE[i][0] - 0.9, RIDE[i][0])));
+  withAlpha(a, () => {
+    ctx.beginPath(); ctx.moveTo(rx, RY - 5); ctx.lineTo(rx - 6, RY - 15); ctx.lineTo(rx + 6, RY - 15); ctx.closePath();
+    shadowOn(1, 1.5, 0.2); ctx.fillStyle = C.brass; ctx.fill(); shadowOff(); ctx.strokeStyle = ink(0.6); ctx.lineWidth = 0.8; ctx.stroke();
+  });
+}
+
+// --------------------------------------------------------------- the slips
+// [from, until, x, y, w, date, lines, stamp, extra]. A slip is pinned up at
+// `from`; at `until` it shrinks into a dot on the ribbon, in its stamp's colour.
+const Y1 = 122;
+const EV = [
+  [T.b2 + 0.5, T.b3, 258, Y1, 336, 'JUL', [['28 JULY', 'head'], ['An AI model breaks HAWK', 'quote'], ['a candidate for the post-quantum signature standards;', 'note'], ['its designers withdraw it', 'note']], ['published', 96, 86]],
+  [T.b2 + 3.6, T.b3, 706, Y1, 368, 'SEP', [['SEPTEMBER', 'head'], ['Two record factorizations', 'quote'], ['RSA numbers of 862 and 896 bits, by software that AI agents', 'note'], ['wrote and ran. A method from the 1990s; real keys are 2048 bits', 'note']], ['published', 110, 86]],
+  [T.b3 + 0.5, T.b4, 480, Y1, 430, 'OCT', [['OPENAI AND ANTHROPIC  ·  OCTOBER', 'head'], ['“The Exponential Time Hypothesis is False”', 'quote'], ['two machine-written proofs, a day apart: checked by computer, human', 'note'], ['review under way. The gain only shows at sizes no lock will ever use', 'note']], ['paper', 128, 88]],
+  [T.b4 + 0.4, T.b5, 168, Y1, 244, 'N15', [['RUMOUR  ·  15 NOV', 'head'], ['A lab has broken ECDSA', 'quote']], ['unverified', 54, 56]],
+  [T.b4 + 1.3, T.b5, 480, Y1, 244, 'N21', [['RUMOUR  ·  21 NOV', 'head'], ['Fast factoring is close', 'quote']], ['unverified', 54, 56]],
+  [T.b4 + 2.2, T.b5, 792, Y1, 244, 'N24', [['RUMOUR  ·  24 NOV', 'head'], ['P = NP, proved in a lab', 'quote']], ['unverified', 54, 56]],
+  [T.b4 + 4.2, T.b5, 480, 204, 470, 'N24', [['SCOTT AARONSON  ·  BLOG, 24 TO 28 NOV', 'head'], ['“…a rumor is a rumor is a rumor…”', 'quote'], ['he had passed on the factoring rumour in a comment, then struck it out', 'note']], ['withdrawn', 152, 25]],
+  [T.b5 + 0.5, T.b6, 250, Y1, 350, 'N30', [['ANTHROPIC  ·  30 NOV', 'head'], ['Four papers on lattices', 'quote'], ['found by its AI models: a quantum algorithm against one family', 'note'], ['of lattice problems. By its own account, not practical', 'note']], ['paper', 96, 88]],
+  [T.b5 + 3.4, T.b6, 708, Y1, 366, 'N30', [['REVIEW BY 21 CRYPTOGRAPHERS  ·  30 NOV', 'head'], ['“…the scale of the new attack is galactic.”', 'quote'], ['it “falls far short of compromising the current NIST standards”', 'note']], ['review', 112, 76]],
+  [T.b6 + 0.5, T.b7, 286, Y1, 456, 'D2', [['NATIONAL SECURITY AGENCY  ·  2 DEC', 'head'], ['“Frontier SI companies have engaged with the U.S.', 'quote'], ['government to responsibly disclose recent discoveries', 'quote'], ['that impact the security of some cryptographic', 'quote'], ['systems currently in use.”', 'quote'], ['SI: the government’s term for frontier AI', 'note']], ['official', 168, 112]],
+  [T.b6 + 4.0, T.b7, 746, Y1, 336, 'D2', [['NATIONAL CYBER DIRECTOR, NSA, CISA  ·  2 DEC', 'head'], ['“…do not present an immediate', 'quote'], ['and widespread threat…”', 'quote']], ['official', 100, 76]],
+  [T.b7 + 0.5, T.b8, 250, Y1, 388, 'D3', [['MATTHEW PRINCE, CLOUDFLARE CEO  ·  X, 3 DEC', 'head'], ['“Yes, we were briefed on something.', 'quote'], ['Yes, it’s a big deal.”', 'quote']], null],
+  [T.b7 + 2.6, T.b8, 706, Y1, 400, 'D3', [['ASKED WHAT IS AFFECTED', 'head'], ['“Assume anything that uses RSA or', 'quote'], ['Elliptic Curve cryptography.”', 'quote'], ['still posted; several cryptographers dispute the “RSA”', 'note']], null],
+  [T.b7 + 5.0, T.b8, 250, 204, 388, 'D3', [['ASKED  “so y’all did crack RSA 2048?”', 'head'], ['“There are things worse than that.”', 'quote']], ['deleted', 118, 50]],
+  [T.b8 + 0.5, T.b9, 480, Y1, 560, 'D5', [['ANTHROPIC AND OPENAI  ·  JOINT STATEMENT, 5 DEC', 'head'], ['“…separately found weaknesses in some of the cryptography', 'quote'], ['that protects the internet. The weaknesses are in the', 'quote'], ['underlying mathematics and have always existed.”', 'quote'], ['and: “…they aren’t an immediate threat to the public.”', 'note']], ['confirmed', 150, 102]],
+  [T.b9 + 0.5, T.b10, 250, Y1, 372, 'D7', [['NEW YORK TIMES  ·  7 DEC', 'head'], ['The weakness is in elliptic-curve', 'quote'], ['cryptography', 'quote'], ['unnamed sources; the labs did not confirm it', 'note']], ['reported', 82, 92]],
+  [T.b9 + 3.4, T.b10, 708, Y1, 384, 'D3', [['GOOGLE CHROME  ·  3 DEC', 'head'], ['Intends to stop trusting P-256 certificate-', 'quote'], ['authority keys from 15 March 2027', 'quote'], ['no reason was given', 'note']], ['official', 120, 92, 'ANNOUNCED']],
+];
+const STAMP_COL = { published: C.indigo, paper: C.indigo, review: C.teal, unverified: C.vermilion, withdrawn: '#5B5F68', official: C.navy, deleted: '#5B5F68', confirmed: C.navy, reported: '#A77A1E' };
+function slips(t) {
+  for (const [a, b, x, y, w, date, lines, stamp] of EV) {
+    if (t < a || t > b) continue;
+    const k = seg(t, a, a + 0.5), m = eio(seg(t, b - 0.55, b - 0.05)), sc = lerp(1, 0.06, m);
+    const h = slipSize(lines, w).h;
+    ctx.save();
+    ctx.translate(lerp(x, RX[date], m), lerp(y, RY, m)); ctx.scale(sc, sc); ctx.globalAlpha *= 1 - seg(m, 0.75, 1);
+    slip(0, 0, w, lines, { k, angle: ((x * 7 + y) % 5 - 2) * 0.006, strike: stamp && stamp[0] === 'deleted' ? 0 : 0 });
+    if (stamp) claimStamp(stamp[1], stamp[2], stamp[0], { k: seg(t, a + 0.9, a + 1.3), angle: -0.1, size: 11, label: stamp[3] });
+    ctx.restore();
+  }
+}
+const DOTS = EV.map(([a, b, , , , date, , stamp]) => [date, stamp ? STAMP_COL[stamp[0]] : '#5B5F68', b - 0.3]);
+
+// ------------------------------------------------------------------ scene
+const LOW = { x: 935, y: -150, z: 0.4 };
+const KEYS = [{ t: 0, ...LOW }, { t: T.b10 + 2.4, x: 700, y: 12, z: 0.62, from: T.b10 + 0.2 }, { t: T.dur, x: 690, y: 12, z: 0.63 }];
+// where the Solver stands for each event: [arrive by, x]
+const WALK = [[0, 1560], [2.6, 1280], [T.b2 + 1.4, 760], [T.b2 + 5.2, 132], [T.b3 + 2.0, 300], [T.b5 + 2.0, 612], [T.b8 + 2.4, 392], [T.b10 + 2.6, 1004], [T.dur, 1004]];
+
+function scene(t) {
+  const st = worldState(), cam = camAt(t, KEYS);
+  st.appLabels = seg(t, T.b10 + 1.2, T.b10 + 2.2);
+  st.deepLabel = 0;
+  // 30 Nov: a hairline in the lattice ground, on paper only
+  const lat = seg(t, T.b5 + 1.6, T.b5 + 3.2);
+  if (lat > 0) { st.block.latt = { crack: 0.62 * lat }; st.scheme.mlkem = { watch: seg(t, T.b5 + 3.0, T.b5 + 3.5) }; st.scheme.mldsa = { watch: seg(t, T.b5 + 3.2, T.b5 + 3.7) }; }
+  // 5 to 7 Dec: weaknesses in the old ground; the reports say curves
+  const cur = seg(t, T.b8 + 1.8, T.b8 + 3.6), named = seg(t, T.b9 + 1.6, T.b9 + 2.6);
+  if (cur > 0) {
+    st.block.curve = { crack: 0.78 * cur };
+    for (const id of ['ecdh', 'ecdsa']) st.scheme[id] = { watch: named };
+    warnApps(st, ['wallets', 'web', 'chat', 'updates', 'bank', 'mail'], seg(t, T.b9 + 2.4, T.b9 + 3.2));
+  }
+  // the advice: two kinds of ground under the same door
+  const hy = seg(t, T.b10 + 3.4, T.b10 + 4.6);
+  if (hy > 0) { lightLinks(st, 'web', hy, ['ecdh', 'mlkem']); lightLinks(st, 'chat', hy, ['ecdh', 'mlkem']); st.scheme.ecdh = { ...(st.scheme.ecdh || {}), hi: hy }; st.scheme.mlkem = { ...(st.scheme.mlkem || {}), hi: hy }; }
+
+  // the Solver goes from one piece of ground to the next
+  let sx = WALK[0][1], step = 0, moving = 0;
+  for (let i = 1; i < WALK.length; i++) {
+    const [t1, x1] = WALK[i], x0 = WALK[i - 1][1], dur = Math.min(2.4, Math.abs(x1 - x0) / 220 + 0.6), e = eio(seg(t, t1 - dur, t1));
+    sx += (x1 - x0) * e; step += (Math.abs(x1 - x0) / 26) * Math.PI * e; moving = Math.max(moving, hump(t, t1 - dur, t1));
+  }
+  const probe = Math.max(hump(t, T.b2 + 1.6, T.b2 + 3.2), hump(t, T.b2 + 5.4, T.b2 + 7.4), hump(t, T.b5 + 2.0, T.b5 + 4.4), hump(t, T.b8 + 2.4, T.b8 + 5.0));
+  st.front = () => {
+    const bob = 2 * Math.abs(Math.sin(step)) * moving;
+    let armR = [-0.1 + 0.1 * Math.sin(step) * moving, 0.05];
+    if (probe > 0) armR = blend2(armR, [-0.35, 0.25], eio(probe));
+    solver(sx, -bob, 1, { armR, armL: [0.1 + 0.1 * Math.sin(step) * moving, -0.05], step, gearA: t * 1.6 + 4 * probe, look: 0.4, lookUp: -0.8 * probe, flip: sx > 1000 && t < 3 });
+    if (probe > 0.05) { const hl = handAt(1, armR); tongs(sx + hl[0], -bob + hl[1], sx + 44, 26, eio(probe)); }
+  };
+  drawWorld(cam, st, t);
+
+  // paper over the top of the stage, so the slips have a clean board
+  const board = 1 - seg(t, T.b10 + 0.2, T.b10 + 1.6);
+  if (board > 0) {
+    const g = ctx.createLinearGradient(0, 236, 0, 286);
+    g.addColorStop(0, css(C.paper, board)); g.addColorStop(1, css(C.paper, 0));
+    ctx.fillStyle = css(C.paper, board); ctx.fillRect(15, 84, W - 30, 152); ctx.fillStyle = g; ctx.fillRect(15, 236, W - 30, 50);
+  }
+  // the threat that was planned for leaves the stage as the sheet opens
+  fridge(480, 84 - 150 * eio(seg(t, 0.6, 2.6)), 0.7, { glow: 0.5, cable: 120, alpha: 1 - seg(t, 2.0, 2.8) });
+  withAlpha(win(t, 2.4, T.b2 - 0.2, 0.5), () => {
+    text('NO NEW MACHINE REQUIRED', W / 2 + 2, 176, `600 12px ${FONT.sans}`, ink(0.72), 'center', 'middle', 3.2);
+    text('a puzzle stays hard only until someone sees how to do it faster', W / 2, 198, `italic 15.5px ${FONT.serif}`, ink(0.7), 'center');
+  });
+  ribbon(t, DOTS);
+  slips(t);
+}
+
+runSheet({
+  sheet: 5, title: 'Autumn 2026', captions: CAPTIONS, dur: T.dur, mood: 'rumour', scene,
+  cues: [...EV.filter((e) => e[7]).map((e) => [e[0] + 1.0, 'stamp']), ...EV.map((e) => [e[0], 'tick']), [T.b5 + 2.0, 'crack'], [T.b6 + 0.2, 'mood', 'tension'], [T.b8 + 2.0, 'crack'], [T.b10 + 0.2, 'mood', 'plain'], [T.b10 + 3.5, 'chime']],
+});
+</script>
+</body>
+</html>

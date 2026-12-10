@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Counterfoil · Plate III · The seal</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 600px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="engine.js"></script>
+<script>
+'use strict';
+// Plate III. Wegman-Carter authentication. The blocks of a message are the
+// coefficients of a polynomial; the tag is its value at a secret key k plus a
+// one-time mask from the pad. A changed message is another polynomial, which
+// agrees with the first at no more than L points. And since both ends hold k
+// and the mask, a tag convinces the receiver and proves nothing to a judge.
+
+const T = { b2: 3.2, b3: 7.6, b4: 10.8, b5: 14.6, b6: 18.0, dur: 22.0 };
+const CAPTIONS = [
+  [0, 'Each message carries a tag that only Alice and V1 can make.'],
+  [T.b2, 'The blocks define a curve; its height at the secret point k is the hash.'],
+  [T.b3, 'The tag is the hash plus a one-time mask from the pad, so k can be reused.'],
+  [T.b4, 'Mallory changes the amount; at k the new curve has a different height: rejected.'],
+  [T.b5, 'Two curves cross at most L times in 2¹²⁷ − 1 points: no computer can aim at k.'],
+  [T.b6, 'But V1 could have made the same tag, so it proves nothing to a judge.'],
+];
+// Margin notes, one per beat; lines are broken by hand to fit the column.
+const NOTES = [
+  [-1, T.b2, 'THE KEY', ['Alice and V1 were given the same', 'secret key k in advance.', 'Nobody else has it.']],
+  [T.b2 + 0.3, T.b3, 'THE HASH', ['The message fixes the curve.', 'Only the holders of k know', 'where to read it.']],
+  [T.b3 + 0.3, T.b4, 'THE MASK', ['Alice takes the mask from her pad', 'and erases it. V1\'s copy of the', 'pad holds the same 16 bytes.']],
+  [T.b4 + 0.3, T.b5, 'THE FORGERY', ['Mallory sees the tag, but not k', 'or the mask, so she cannot make', 'a tag that fits her change.', '', 'The pad alone would not stop her:', 'flipping bits of the ciphertext', 'flips the same bits of the message.']],
+  [T.b5 + 0.3, T.b6, 'THE ODDS', ['Dashed: other forgeries. One', 'passes only if k is where it', 'meets the black curve (rings):', 'at most L = 3 of 2^{127} − 1 points.', '', 'Misses are counted, and k is', 'replaced long before they add up.']],
+  [T.b6 + 0.3, 99, 'DENIABLE', ['Whoever can check a tag can also', 'make it, so it convinces V1 and', 'no one else. Disputes need a court.']],
+];
+
+// --- the stage: Alice's house and the clearing house, joined by a telegraph line
+const STAGE_Y = 505;
+const AL = { x: 98 }, V1 = { x: 866 }, ML = { x: 380 }, JD = { x: 470 };
+const WIRE = [312, 318, 640, 318, 22];
+const alicePad = new Tape([[272, 470], [164, 470]], 15, 11);
+const v1Pad = new Tape([[694, 470], [802, 470]], 15, 11);
+const MASK_CUT = 22; // length of tape the mask takes
+const CARD_A = [222, 429], CARD_V = [760, 429], S_STOP = 0.5;
+
+// --- the blackboard: message card, formula, graph and margin notes
+const MC = { x: 40, y: 106, w: 252 };
+const ROWS = [
+  { h: 20, tab: 'b_1', color: C.plum },
+  { h: 24, tab: 'b_2', color: C.teal, s: 'ALICE TO V1 #7:' },
+  { h: 24, tab: 'b_3', color: C.indigo, s: 'PAY BOB ' }, // the amount follows, so its first digit can change
+];
+const BCOL = { 1: C.plum, 2: C.teal, 3: C.indigo };
+const SEAL = [MC.x + MC.w - 30, MC.y + 34];
+const GP = { x: 326, y: 104, w: 392, h: 194 };
+const PX0 = 362, PX1 = 702, PY0 = 262, PY1 = 128;
+const NX = 742;
+const ux = (u) => lerp(PX0, PX1, u), vy = (v) => lerp(PY0, PY1, v);
+// Illustrative real cubics with no constant term, as the hash has none.
+const HB = (u) => 4.48 * u - 10.64 * u * u + 7 * u * u * u; // PAY BOB 25.00
+const HR = (u) => HB(u) - 0.3 * u; // PAY BOB 95.00: only the last block changed
+const G1 = (u) => HB(u) - 3 * u * (u - 0.22) * (u - 0.88);
+const G2 = (u) => HB(u) - 0.9 * u * (u - 0.45);
+const UK = 0.62, XK = ux(UK);
+const RINGS = [0.22, 0.88, 0.45];
+const MASK_BITS = bitsOf(14 * 4, 909);
+const INK_BLUE = '#27406B';
+let FLY = []; // drawn last, above stage and board: things in flight
+
+// ------------------------------------------------------------ helpers
+// Formula text: letters italic, digits and signs upright (or all italic, for
+// notes), _x or _{xy} subscript, ^x or ^{xy} superscript, [n:...] coloured
+// with colors[n]. Scripts never go below 10.5px. Returns the width.
+function mathText(x, y, src, size, o = {}) {
+  const { colors = {}, color = C.ink, align = 'left', alpha = 1, measure = false, allItalic = false } = o;
+  const items = [], stack = [color], small = Math.max(10.5, size * 0.66);
+  const push = (ch, mode) => {
+    const it = allItalic || /[A-Za-z]/.test(ch) ? 'italic ' : '';
+    const font = `${it}${mode ? small : size}px ${FONT.serif}`;
+    const col = stack[stack.length - 1], last = items[items.length - 1];
+    if (last && last.font === font && last.color === col && last.mode === mode) last.s += ch;
+    else items.push({ s: ch, font, color: col, mode });
+  };
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '[') { const j = src.indexOf(':', i); stack.push(colors[src.slice(i + 1, j)] || color); i = j; continue; }
+    if (ch === ']') { stack.pop(); continue; }
+    if (ch === '_' || ch === '^') {
+      const mode = ch === '_' ? 1 : 2;
+      if (src[i + 1] === '{') { const j = src.indexOf('}', i); for (const c of src.slice(i + 2, j)) push(c, mode); i = j; }
+      else push(src[++i], mode);
+      continue;
+    }
+    push(ch, 0);
+  }
+  let w = 0;
+  for (const it of items) { it.w = textW(it.s, it.font); w += it.w; }
+  if (measure || alpha <= 0) return w;
+  let cx = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+  withAlpha(alpha, () => {
+    for (const it of items) { text(it.s, cx, y + (it.mode === 1 ? size * 0.3 : it.mode === 2 ? -size * 0.34 : 0), it.font, it.color); cx += it.w; }
+  });
+  return w;
+}
+// Where a paper doll's hand is, for an arm at angle `ang` (see person()).
+function handAt(px, py, s, side, ang, flip = false) {
+  const lx = side * 20 - 44 * Math.sin(ang), ly = -88 + 44 * Math.cos(ang);
+  return [px + (flip ? -1 : 1) * s * lx, py + s * ly];
+}
+// Characters enter and leave through a slot in the stage floor.
+function trapDoor(fn) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, STAGE_Y + 0.5); ctx.clip(); fn(); ctx.restore(); }
+
+function desk(x, w, color, label) {
+  const top = 448;
+  shadowOn(3, 3, 0.16);
+  fillRR(x + 8, top + 30, 7, STAGE_Y - top - 30, 1, css(shade(color, 0.8)));
+  fillRR(x + w - 15, top + 30, 7, STAGE_Y - top - 30, 1, css(shade(color, 0.8)));
+  fillRR(x, top + 8, w, 26, 2, color);
+  fillRR(x - 6, top, w + 12, 9, 2, css(shade(color, 1.3)));
+  shadowOff();
+  fillRR(x, top + 8, w, 26, 2, null, ink(0.5), 0.8);
+  fillRR(x - 6, top, w + 12, 9, 2, null, ink(0.5), 0.8);
+  if (label) text(label, x + w / 2, top + 22, `600 11px ${FONT.sans}`, 'rgba(251,246,234,0.92)', 'center', 'middle', 1.5);
+}
+// The secret key on a small card: the same on both sides of the channel.
+function keyCard(cx, cy, a = 1) {
+  withAlpha(a, () => {
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.05);
+    shadowOn(1.5, 2, 0.22); fillRR(-13, -16, 26, 32, 2, C.card); shadowOff();
+    fillRR(-13, -16, 26, 32, 2, null, ink(0.6), 0.9);
+    fillRR(-10, -13, 20, 26, 1.5, null, css(C.gold, 0.8), 0.8);
+    keyIcon(2, -5, 0.6, C.gold);
+    text('k', 0, 7, `italic 600 14px ${FONT.serif}`, C.ink, 'center');
+    ctx.restore();
+  });
+}
+// A torn-off piece of pad: the one-time mask.
+function maskChip(cx, cy, sc = 1, rot = 0) {
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot); ctx.scale(sc, sc);
+  shadowOn(1.5, 2, 0.2); fillRR(-26, -7.5, 52, 15, 1.5, C.tape); shadowOff();
+  fillRR(-26, -7.5, 52, 15, 1.5, null, css(C.tapeEdge), 0.8);
+  ctx.fillStyle = C.hole;
+  const rows = [-4.8, -2.3, 2.3, 4.8];
+  for (let c = 0; c < 14; c++) {
+    for (let r = 0; r < 4; r++) if (MASK_BITS[c * 4 + r]) { ctx.beginPath(); ctx.arc(-22.75 + c * 3.5, rows[r], 0.95, 0, TAU); ctx.fill(); }
+    ctx.fillStyle = 'rgba(59,51,38,0.45)'; ctx.beginPath(); ctx.arc(-22.75 + c * 3.5, 0, 0.5, 0, TAU); ctx.fill(); ctx.fillStyle = C.hole;
+  }
+  ctx.restore();
+}
+// The message as it travels: a small card with the amount and its seal.
+function stageCard(cx, cy, o = {}) {
+  const { alter = 0, seal = 0, ring = 0, rot = 0, alpha = 1 } = o;
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha *= alpha; ctx.translate(cx, cy); ctx.rotate(rot);
+  const w = 64, h = 34, x0 = -w / 2, y0 = -h / 2;
+  shadowOn(1.5, 2, 0.2); fillRR(x0, y0, w, h, 2, C.card); shadowOff();
+  fillRR(x0, y0, w, h, 2, null, ink(0.55), 0.9);
+  text('PAY BOB', x0 + 7, y0 + 10, `600 10.5px ${FONT.sans}`, ink(0.62), 'left', 'middle', 0.5);
+  const f = `700 13px ${FONT.sans}`, d = textW('2', f);
+  withAlpha(1 - alter, () => text('2', x0 + 7, y0 + 24.5, f, INK_BLUE));
+  withAlpha(alter, () => text('9', x0 + 7, y0 + 24.5, f, C.vermilion));
+  text('5.00', x0 + 7 + d, y0 + 24.5, f, INK_BLUE);
+  if (ring > 0) withAlpha(ring, () => { ctx.save(); ctx.setLineDash([2, 2.5]); circle(x0 + 53, y0 + 23, 7, null, ink(0.45), 0.9); ctx.restore(); });
+  if (seal > 0) waxSeal(x0 + 53, y0 + 23, 7 * (1 + 0.8 * (1 - eout(seal))), { alpha: clamp(seal * 2.5), rot: 0.3 });
+  ctx.restore();
+}
+// A gold glint, to tie the three k's together at the start.
+function glint(x, y, s) {
+  if (s <= 0) return;
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.beginPath();
+  for (let i = 0; i < 8; i++) { const r = i % 2 ? 2.6 : 10, a = (i * Math.PI) / 4 - Math.PI / 2; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+  ctx.closePath(); ctx.fillStyle = C.gold; ctx.fill(); ctx.strokeStyle = ink(0.45); ctx.lineWidth = 0.7; ctx.stroke();
+  ctx.restore();
+}
+function pen() { // in hand space, pointing along the arm
+  fillRR(-1.7, -8, 3.4, 22, 1.2, '#2A2622');
+  ctx.beginPath(); ctx.moveTo(-1.7, 14); ctx.lineTo(1.7, 14); ctx.lineTo(0, 21); ctx.closePath(); ctx.fillStyle = C.brass; ctx.fill();
+}
+function bubble(x, y, w, h, tx, ty, msg, color = C.ink) {
+  fillRR(x, y, w, h, 10, 'rgba(251,246,234,0.97)', ink(0.4));
+  const side = tx > x + w ? x + w : x;
+  ctx.beginPath(); ctx.moveTo(side, y + h * 0.36); ctx.lineTo(tx, ty); ctx.lineTo(side, y + h * 0.7); ctx.fillStyle = 'rgba(251,246,234,0.97)'; ctx.fill();
+  ctx.strokeStyle = ink(0.4); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(side, y + h * 0.36); ctx.lineTo(tx, ty); ctx.lineTo(side, y + h * 0.7); ctx.stroke();
+  text(msg, x + w / 2, y + h / 2 + 0.5, `italic 13px ${FONT.serif}`, color, 'center');
+}
+function balance(cx, top, base, tilt) {
+  shadowOn(2, 3, 0.16);
+  fillRR(cx - 40, base - 7, 80, 7, 2, css(shade(C.brass, 0.9)));
+  fillRR(cx - 3.5, top, 7, base - top - 6, 2, C.brass);
+  shadowOff();
+  fillRR(cx - 40, base - 7, 80, 7, 2, null, ink(0.5), 0.8);
+  fillRR(cx - 3.5, top, 7, base - top - 6, 2, null, ink(0.5), 0.8);
+  const L = 104;
+  ctx.save(); ctx.translate(cx, top); ctx.rotate(tilt);
+  shadowOn(1.5, 2, 0.16); fillRR(-L - 4, -3, 2 * L + 8, 6, 3, C.brass); shadowOff();
+  fillRR(-L - 4, -3, 2 * L + 8, 6, 3, null, ink(0.5), 0.8);
+  ctx.restore();
+  circle(cx, top, 5, C.gold, ink(0.55), 0.9);
+  const pans = [];
+  for (const sd of [-1, 1]) {
+    const ex = cx + sd * L * Math.cos(tilt), ey = top + sd * L * Math.sin(tilt), py = ey + 58;
+    line(ex, ey, ex - 30, py, ink(0.55), 0.9); line(ex, ey, ex + 30, py, ink(0.55), 0.9);
+    ctx.beginPath(); ctx.moveTo(ex - 36, py); ctx.quadraticCurveTo(ex, py + 18, ex + 36, py); ctx.closePath();
+    shadowOn(1.5, 2, 0.16); ctx.fillStyle = C.brass; ctx.fill(); shadowOff();
+    ctx.strokeStyle = ink(0.5); ctx.lineWidth = 0.8; ctx.stroke();
+    pans.push([ex, py]);
+  }
+  return pans;
+}
+function curve(f, prog, color, lw, o = {}) {
+  if (prog <= 0) return;
+  const { dash, alpha = 1 } = o;
+  ctx.save(); ctx.globalAlpha *= alpha;
+  ctx.beginPath(); ctx.rect(PX0, PY1 - 14, PX1 - PX0 + 4, PY0 - PY1 + 14); ctx.clip();
+  ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (dash) ctx.setLineDash(dash);
+  ctx.beginPath();
+  const n = Math.max(2, Math.round(140 * prog));
+  for (let i = 0; i <= n; i++) { const u = (i / n) * prog; i ? ctx.lineTo(ux(u), vy(f(u))) : ctx.moveTo(ux(u), vy(f(u))); }
+  ctx.stroke(); ctx.restore();
+}
+
+// ------------------------------------------------------------ the card's trip
+function cardPose(t, wf) {
+  const lift0 = T.b3 + 1.9, lift1 = T.b3 + 2.4, ride1 = T.b4 - 0.1;
+  const go0 = T.b4 + 1.45, go1 = T.b4 + 2.1, drop1 = T.b4 + 2.5;
+  const hang = (s) => { const [x, y] = wf(s); return { x, y: y + 27, wx: x, wy: y, clip: true }; };
+  if (t < lift0) return { x: CARD_A[0], y: CARD_A[1], rot: -0.04 };
+  if (t < lift1) { const e = eio(seg(t, lift0, lift1)), h = hang(0); return { x: lerp(CARD_A[0], h.x, e), y: lerp(CARD_A[1], h.y, e) - 14 * Math.sin(Math.PI * e), rot: -0.04 * (1 - e) }; }
+  if (t < ride1) return { ...hang(S_STOP * eio(seg(t, lift1, ride1))), rot: 0.05 * Math.sin(t * 6) };
+  if (t < go0) return { ...hang(S_STOP), rot: 0.03 * Math.sin(t * 5) };
+  if (t < go1) return { ...hang(lerp(S_STOP, 1, eio(seg(t, go0, go1)))), rot: 0.05 * Math.sin(t * 6) };
+  const h = hang(1);
+  if (t < drop1) { const e = eio(seg(t, go1, drop1)); return { x: lerp(h.x, CARD_V[0], e), y: lerp(h.y, CARD_V[1], e) - 10 * Math.sin(Math.PI * e), rot: 0 }; }
+  return { x: CARD_V[0], y: CARD_V[1], rot: 0.03 };
+}
+
+// ------------------------------------------------------------ blackboard
+function boardCard(t) {
+  const cut = eio(seg(t, T.b2 + 0.2, T.b2 + 0.8)) * (1 - eio(seg(t, T.b3 + 0.9, T.b3 + 1.3)));
+  const alter = seg(t, T.b4 + 0.75, T.b4 + 1.0) * (1 - seg(t, T.b6, T.b6 + 0.4));
+  const gap = 7 * cut, tx = MC.x + 10 + 24 * cut;
+  let y = MC.y;
+  const ys = ROWS.map((r, i) => { const v = y + i * gap; y += r.h; return v; });
+  const total = y - MC.y;
+  ROWS.forEach((r, i) => { shadowOn(2, 3, 0.16); fillRR(MC.x, ys[i], MC.w, r.h, 2, C.card); shadowOff(); });
+  // whole card: one frame with perforations between the rows
+  withAlpha(1 - cut, () => {
+    fillRR(MC.x, MC.y, MC.w, total, 2, null, ink(0.55), 0.9);
+    fillRR(MC.x + 3, MC.y + 3, MC.w - 6, total - 6, 1.5, null, ink(0.2), 0.7);
+    for (const i of [1, 2]) line(MC.x + 6, ys[i], MC.x + MC.w - 6, ys[i], ink(0.3), 0.8, [2, 3]);
+  });
+  // cut into blocks: each strip has its own edge and a tab naming it
+  ROWS.forEach((r, i) => {
+    withAlpha(cut, () => {
+      fillRR(MC.x, ys[i], MC.w, r.h, 2, null, ink(0.55), 0.9);
+      fillRR(MC.x, ys[i], 26, r.h, [2, 0, 0, 2], r.color);
+      mathText(MC.x + 13, ys[i] + r.h / 2, r.tab, 14, { color: '#FBF6EA', align: 'center' });
+    });
+  });
+  text('LENGTH: 28 BYTES', tx, ys[0] + 10.5, `600 10.5px ${FONT.sans}`, ink(0.62), 'left', 'middle', 1.2);
+  const mono = `13px ${FONT.mono}`;
+  text(ROWS[1].s, tx, ys[1] + 12.5, mono, INK_BLUE);
+  const w0 = textW(ROWS[2].s, mono), wd = textW('2', mono);
+  text(ROWS[2].s, tx, ys[2] + 12.5, mono, INK_BLUE);
+  withAlpha(1 - alter, () => text('2', tx + w0, ys[2] + 12.5, mono, INK_BLUE));
+  withAlpha(alter, () => text('9', tx + w0, ys[2] + 12.5, `700 13px ${FONT.mono}`, C.vermilion));
+  text('5.00', tx + w0 + wd, ys[2] + 12.5, mono, INK_BLUE);
+  // the tag's place, then the tag itself
+  const st = seg(t, T.b3 + 1.4, T.b3 + 1.7);
+  withAlpha((1 - cut) * (1 - clamp(st * 3)), () => {
+    ctx.save(); ctx.setLineDash([3, 3]); circle(SEAL[0], SEAL[1], 16, null, ink(0.4), 1); ctx.restore();
+    text('TAG', SEAL[0], SEAL[1] + 0.5, `600 10.5px ${FONT.sans}`, ink(0.45), 'center', 'middle', 0.8);
+  });
+  if (st > 0) waxSeal(SEAL[0], SEAL[1], 16 * (1 + 0.7 * (1 - eout(st))), { alpha: clamp(st * 2.5), rot: -0.2 });
+}
+
+function formula(t) {
+  const fA = seg(t, T.b2 + 0.8, T.b2 + 1.2);
+  const eA = seg(t, T.b2 + 0.5, T.b2 + 0.9);
+  mathText(MC.x, 202, '[1:b_1] is the length, then 15 bytes per block: L = 3.', 12.5, { colors: BCOL, color: ink(0.72), alpha: eA });
+  mathText(MC.x, 228, 'hash_k(m) = [1:b_1]k^3 + [2:b_2]k^2 + [3:b_3]k', 17, { colors: BCOL, alpha: fA });
+  const tA = seg(t, T.b3, T.b3 + 0.4), lit = seg(t, T.b3 + 1.0, T.b3 + 1.3);
+  const w2 = mathText(MC.x, 258, '[t:tag] = hash_k(m) + mask', 17, { colors: { t: css(mix(C.ink, C.vermilion, lit)) }, alpha: tA });
+  // the mask, torn off Alice's pad
+  const fly = seg(t, T.b3 + 0.2, T.b3 + 0.9);
+  const dst = [MC.x + w2 + 36, 258];
+  if (fly > 0) {
+    const e = eio(fly), src = [175, 470], c = [150, 300];
+    const x = (1 - e) ** 2 * src[0] + 2 * (1 - e) * e * c[0] + e * e * dst[0];
+    const y = (1 - e) ** 2 * src[1] + 2 * (1 - e) * e * c[1] + e * e * dst[1];
+    FLY.push(() => maskChip(x, y, lerp(0.42, 1, e), 0.5 * Math.sin(Math.PI * e)));
+  }
+  withAlpha(seg(t, T.b3 + 0.9, T.b3 + 1.2), () => text('16 bytes of pad, used once', dst[0], 278, `italic 11px ${FONT.serif}`, ink(0.65), 'center'));
+}
+
+function graph(t) {
+  shadowOn(2, 3, 0.16); fillRR(GP.x, GP.y, GP.w, GP.h, 3, C.card); shadowOff();
+  fillRR(GP.x, GP.y, GP.w, GP.h, 3, null, ink(0.55), 0.9);
+  fillRR(GP.x + 4, GP.y + 4, GP.w - 8, GP.h - 8, 2, null, ink(0.18), 0.7);
+  // an empty graph of every key, with the secret one marked, until the curve is drawn
+  const ga = 1 - seg(t, T.b6, T.b6 + 0.4);
+  withAlpha(ga, () => {
+    for (let i = 0; i <= 20; i++) line(ux(i / 20), PY1 - 6, ux(i / 20), PY0, ink(i % 5 ? 0.06 : 0.12), 0.7);
+    for (let i = 0; i <= 8; i++) line(PX0, lerp(PY0, PY1 - 6, i / 8), PX1, lerp(PY0, PY1 - 6, i / 8), ink(i % 4 ? 0.06 : 0.12), 0.7);
+    arrow(PX0 - 8, PY0, PX1 + 10, PY0, { color: ink(0.7), lw: 1.2, head: 6 });
+    arrow(PX0, PY0 + 8, PX0, PY1 - 16, { color: ink(0.7), lw: 1.2, head: 6 });
+    text('HASH', PX0 + 8, PY1 - 12, `600 10.5px ${FONT.sans}`, ink(0.6), 'left', 'middle', 1.2);
+    text('EVERY POSSIBLE KEY', PX0 + 4, PY0 + 13, `600 10.5px ${FONT.sans}`, ink(0.6), 'left', 'middle', 1.2);
+    mathText(GP.x + GP.w / 2, GP.y + GP.h - 10, 'drawn smooth: really 2^{127} − 1 points in a finite field', 11.5, { allItalic: true, color: ink(0.6), align: 'center', alpha: seg(t, T.b2 + 1.3, T.b2 + 1.8) });
+    // the curve of the genuine message
+    const quiet = 1 - seg(t, T.b5, T.b5 + 0.4);
+    curve(HB, eio(seg(t, T.b2 + 1.3, T.b2 + 2.5)), C.ink, 2.2);
+    // the secret point k
+    keyIcon(XK - 3, PY0 + 13, 0.75, C.gold);
+    text('k', XK + 14, PY0 + 12, `italic 600 14px ${FONT.serif}`, C.ink);
+    const kA = seg(t, T.b2 + 2.6, T.b2 + 3.1);
+    if (kA > 0) {
+      const yk = vy(HB(UK)), top = lerp(PY0, yk, eio(kA));
+      const glow = 0.5 * seg(t, T.b5 + 1.6, T.b5 + 2.0);
+      if (glow > 0) line(XK, PY0, XK, yk, css(C.gold, glow), 6);
+      line(XK, PY0, XK, top, css(C.brass), 1.4, [4, 3]);
+      withAlpha(seg(t, T.b2 + 2.9, T.b2 + 3.2), () => {
+        circle(XK, yk, 4.5, C.gold, C.ink, 1.2);
+        mathText(XK + 9, yk - 14, 'hash_k(m)', 13, { alpha: quiet });
+      });
+    }
+    // Mallory's message: only its last block changed
+    const rq = 1 - 0.65 * seg(t, T.b5, T.b5 + 0.4);
+    curve(HR, eio(seg(t, T.b4 + 1.1, T.b4 + 2.0)), C.vermilion, 2.2, { alpha: rq });
+    const cA = seg(t, T.b4 + 2.4, T.b4 + 2.7);
+    if (cA > 0) {
+      const yb = vy(HB(UK)), yr = vy(HR(UK));
+      withAlpha(cA * rq, () => circle(XK, yr, 4.5, C.vermilion, C.ink, 1.2));
+      withAlpha(cA * quiet, () => {
+        mathText(XK - 9, yr + 10, 'hash_k(m′)', 13, { color: C.vermilion, align: 'right' });
+        line(XK + 8, yb + 5, XK + 8, yr - 5, C.vermilion, 1.2);
+        line(XK + 5, yb + 5, XK + 11, yb + 5, C.vermilion, 1.2); line(XK + 5, yr - 5, XK + 11, yr - 5, C.vermilion, 1.2);
+        text('≠', XK + 15, (yb + yr) / 2, `16px ${FONT.serif}`, C.vermilion);
+      });
+    }
+    // any other forgery: its curve meets the genuine one in a few points, not at k
+    curve(G1, eio(seg(t, T.b5 + 0.6, T.b5 + 1.5)), C.vermilion, 1.5, { dash: [5, 4], alpha: 0.75 });
+    curve(G2, eio(seg(t, T.b5 + 0.9, T.b5 + 1.8)), C.vermilion, 1.5, { dash: [5, 4], alpha: 0.75 });
+    RINGS.forEach((u, i) => {
+      const s = eback(seg(t, T.b5 + 1.5 + i * 0.12, T.b5 + 1.9 + i * 0.12));
+      if (s > 0) circle(ux(u), vy(HB(u)), 6 * s, null, C.vermilion, 1.6);
+    });
+  });
+  // who made the tag? the scales cannot tell
+  const sa = seg(t, T.b6 + 0.4, T.b6 + 0.9);
+  if (sa > 0) withAlpha(sa, () => {
+    const t0 = T.b6 + 0.4, tilt = 0.16 * Math.sin((t - t0) * 7) * Math.exp(-(t - t0) * 2.4);
+    text('WHO MADE THIS TAG?', GP.x + 16, GP.y + 18, `600 10.5px ${FONT.sans}`, ink(0.6), 'left', 'middle', 1.4);
+    const pans = balance(GP.x + GP.w / 2, GP.y + 50, GP.y + GP.h - 12, tilt);
+    pans.forEach(([px, py], i) => {
+      stageCard(px, py - 17, { seal: 1 });
+      text(i ? 'if V1 made it' : 'if Alice made it', px, py + 28, `italic 12.5px ${FONT.serif}`, ink(0.75), 'center');
+    });
+  });
+}
+
+function notes(t) {
+  NOTES.forEach(([a, b, head, body], i) => {
+    const al = i === 0 && t < 0.3 ? 1 : win(t, a, b, 0.3);
+    if (al <= 0) return;
+    withAlpha(al, () => {
+      text(head, NX, 114, `600 11px ${FONT.sans}`, ink(0.62), 'left', 'middle', 1.6);
+      line(NX, 124, NX + 28, 124, ink(0.35), 0.8);
+      body.forEach((l, k) => mathText(NX, 142 + k * 17.5, l, 13, { allItalic: true, color: ink(0.8) }));
+    });
+  });
+}
+
+// ------------------------------------------------------------ scene
+function scene(t) {
+  FLY = [];
+  // ---------------------------------------------------------- stage
+  building(300, STAGE_Y, 62, 88, { color: '#EBE2CE', seed: 2 });
+  building(364, STAGE_Y, 54, 110, { color: '#EBE2CE', seed: 3 });
+  building(524, STAGE_Y, 60, 98, { color: '#EBE2CE', seed: 4 });
+  building(586, STAGE_Y, 46, 76, { color: '#EBE2CE', seed: 6 });
+  building(32, STAGE_Y, 190, 124, { kind: 'house', color: '#E2D5B9', seed: 7 });
+  building(664, STAGE_Y, 262, 140, { kind: 'bank', color: '#E2D5B9', label: 'CLEARING HOUSE' });
+  floor(STAGE_Y);
+  pole(WIRE[0] - 10, STAGE_Y, 194); pole(WIRE[2] + 10, STAGE_Y, 194);
+  const wf = wire(...WIRE);
+  lamp(612, STAGE_Y, 100);
+  const wq = wf(0.66);
+  callout(['a public line', 'anyone can change what passes'], 330, 366, [[wq[0], wq[1] + 1]], t < 0.3 ? 1 : win(t, -1, T.b2 - 0.2, 0.3), 'left');
+
+  // the message card, on its way from Alice to V1
+  const cp = cardPose(t, wf);
+  const sealA = seg(t, T.b3 + 1.5, T.b3 + 1.8);
+  const alterA = seg(t, T.b4 + 0.75, T.b4 + 1.0);
+  const cardA = 1 - seg(t, T.b6, T.b6 + 0.4);
+  const drawCard = () => {
+    if (cp.clip) withAlpha(cardA, () => { line(cp.wx, cp.wy, cp.wx, cp.wy + 8, ink(0.7), 1.2); fillRR(cp.wx - 3, cp.wy + 5, 6, 4, 1, C.brass); });
+    stageCard(cp.x, cp.y, { alter: alterA, seal: sealA, ring: 1 - clamp(sealA * 3), rot: cp.rot, alpha: cardA });
+  };
+  if (cp.clip) drawCard();
+
+  desk(158, 142, C.tealDeep, 'ALICE');
+  desk(662, 142, C.navy, 'V1');
+  const used = MASK_CUT * eout(seg(t, T.b3 + 0.2, T.b3 + 0.4));
+  alicePad.draw(0, used); v1Pad.draw(0, 0);
+  reel(282, 432, 17, { turn: used * 0.08 });
+  reel(684, 432, 17, { turn: 0 });
+  text('pad', 218, 488, `italic 12px ${FONT.serif}`, ink(0.62), 'center');
+  text('same pad', 748, 488, `italic 12px ${FONT.serif}`, ink(0.62), 'center');
+  if (!cp.clip) drawCard();
+  const rej = seg(t, T.b4 + 2.7, T.b4 + 3.0);
+  if (rej > 0) rubberStamp(CARD_V[0], CARD_V[1], 'REJECTED', { color: C.vermilion, size: 10.5, s: 1 + 0.8 * (1 - eout(rej)), alpha: clamp(rej * 2) * cardA, angle: -0.14 });
+
+  // characters: Alice and V1 hold up their keys at the start and the end
+  const show = 1 - eio(seg(t, T.b2 - 0.5, T.b2 - 0.1)) + eio(seg(t, T.b6 + 0.6, T.b6 + 1.1));
+  const armA = lerp(-0.28, -1.35, show) - 0.72 * hump(t, T.b2 + 2.3, T.b2 + 3.6) - 0.8 * hump(t, T.b3 + 1.25, T.b3 + 1.85);
+  person(AL.x, STAGE_Y, 1.1, 'alice', { armR: armA, armL: 0.1 });
+  const armV = lerp(-0.28, -1.35, show);
+  person(V1.x, STAGE_Y, 1.1, 'clerk', { flip: true, armR: armV, armL: 0.1, look: hump(t, T.b4 + 2.0, T.b4 + 3.4) });
+  { const [hx, hy] = handAt(AL.x, STAGE_Y, 1.1, 1, armA); keyCard(hx, hy - 12); FLY.push(() => glint(hx + 14, hy - 27, hump(t, 0.5, 1.3))); }
+  { const [hx, hy] = handAt(V1.x, STAGE_Y, 1.1, 1, armV, true); keyCard(hx, hy - 12); FLY.push(() => glint(hx + 14, hy - 27, hump(t, 0.6, 1.4))); }
+
+  // Mallory comes up through the floor, rewrites the amount, then tries her luck
+  const mUp = eout(seg(t, T.b4, T.b4 + 0.45)) * (1 - ein(seg(t, T.b6, T.b6 + 0.5)));
+  if (mUp > 0) {
+    const reach = eio(seg(t, T.b4 + 0.3, T.b4 + 0.7)) * (1 - eio(seg(t, T.b4 + 1.05, T.b4 + 1.45)));
+    const scrib = hump(t, T.b4 + 0.7, T.b4 + 1.05), toss = hump(t, T.b5 + 0.1, T.b5 + 0.6);
+    const armM = -0.2 - 1.93 * reach + 0.07 * Math.sin(t * 40) * scrib - 1.1 * toss;
+    trapDoor(() => person(ML.x, STAGE_Y + 150 * (1 - mUp), 1.1, 'mallory', {
+      armR: armM, armL: 0.15, look: seg(t, T.b4 + 0.3, T.b4 + 0.5) * (1 - seg(t, T.b5, T.b5 + 0.2)), hold: reach > 0.05 ? { side: 1, draw: pen } : null,
+    }));
+  }
+  // dice: a guess is all she has
+  const dA = 1 - seg(t, T.b6, T.b6 + 0.4);
+  [[0, 462, 3, 0.35], [1, 494, 5, -0.25]].forEach(([i, lx, face, rest]) => {
+    const t0 = T.b5 + 0.45 + i * 0.07, e = seg(t, t0, t0 + 0.8);
+    if (e <= 0 || dA <= 0) return;
+    const hx = 449, hy = 420, f = Math.min(1, e / 0.75);
+    const x = lerp(hx, lx, eout(f)), y = lerp(hy, 497, f) - 70 * 4 * f * (1 - f) * (1 - f * 0.3) - (e > 0.75 ? 7 * Math.sin(Math.PI * (e - 0.75) / 0.25) : 0);
+    const v = e < 1 ? 1 + Math.floor(rng(31 + i * 7 + Math.floor(t * 14))() * 6) : face;
+    withAlpha(dA, () => die(x, y, 16, v, rest + (1 - e) * 9));
+  });
+  // the judge
+  const jUp = eout(seg(t, T.b6 + 0.4, T.b6 + 0.9));
+  if (jUp > 0) {
+    const armJ = -0.2 - 1.6 * eio(seg(t, T.b6 + 0.9, T.b6 + 1.3));
+    const jy = STAGE_Y + 150 * (1 - jUp);
+    trapDoor(() => {
+      person(JD.x, jy, 1.1, 'judge', { armR: armJ, armL: 0.15 });
+      const [hx, hy] = handAt(JD.x, jy, 1.1, 1, armJ);
+      stageCard(hx + 8, hy - 15, { seal: 1, rot: -0.05 });
+    });
+    withAlpha(seg(t, T.b6 + 1.3, T.b6 + 1.6), () => bubble(222, 352, 218, 34, 452, 380, 'Either of you could have made this.'));
+  }
+
+  // ---------------------------------------------------------- blackboard
+  boardCard(t);
+  formula(t);
+  graph(t);
+  notes(t);
+  glint(XK - 13, PY0 + 4, hump(t, 1.1, 1.9));
+  for (const f of FLY) f();
+}
+
+runPlate({ plate: 3, title: 'The seal', captions: CAPTIONS, dur: T.dur, scene });
+</script>
+</body>
+</html>

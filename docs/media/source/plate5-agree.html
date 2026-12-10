@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Counterfoil · Plate V · Agreeing without signatures</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 600px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="engine.js"></script>
+<script>
+'use strict';
+// Plate V. Agreement with neither signatures nor a hash: every pair of
+// validators shares a fingerprint key, reliable broadcast counts matching
+// fingerprints, and a lying leader's two blocks cannot both gather a quorum.
+
+const T = { b2: 2.6, b3: 6.0, b4: 9.0, b5: 12.0, b6: 15.9, b7: 20.3, dur: 24.4 };
+const CAPTIONS = [
+  [0, 'Validators can’t sign, and there is no hash to compare blocks by.'],
+  [T.b2, 'Instead every pair shares a secret key and compares fingerprints.'],
+  [T.b3, 'The leader sends its block; everyone echoes a fingerprint of what they got.'],
+  [T.b4, 'Three matching echoes, then three readies: every validator delivers.'],
+  [T.b5, 'A lying leader shows two blocks, but fingerprints let only one through.'],
+  [T.b6, 'V1 can’t match two readies, so it pulls B and checks it against them.'],
+  [T.b7, 'Any two groups of three out of four share an honest validator.'],
+];
+
+// ------------------------------------------------------------------ stage
+const STAGE_Y = 508, S = 1;
+const CX = [165, 375, 585, 795];          // each station's post: its threads start here
+const CLX = CX.map((x) => x - 92);        // the clerk stands at the left end of the desk
+const WHO = ['clerk', 'clerk2', 'clerk3', 'clerk4'];
+const LIAR = 1, LIFT = 2.45;   // the liar holds up its two blocks
+const POLE_H = 156, ATT_Y = STAGE_Y - POLE_H + 5;
+const DESK_TOP = 448;
+const SLOT = (i) => [CX[i] - 20, DESK_TOP - 11];
+const BOOK = (i) => [CX[i] + 40, DESK_TOP];
+
+// Six pairs, six threads, six fingerprint keys. A thread is half an ellipse
+// from one insulator to the other; longer pairs arch higher, so they nest.
+const PAIRS = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
+const PAIR_COL = [C.teal, C.indigo, C.plum, C.ochre, C.sage, C.slate];
+const pairOf = (i, j) => PAIRS.findIndex(([a, b]) => a === Math.min(i, j) && b === Math.max(i, j));
+function attachX(i, j) {
+  const d = j - i, sg = Math.sign(d), ad = Math.abs(d);
+  return CX[i] + (ad === 1 ? 10 * sg : ad === 2 ? 0 : -10 * sg);
+}
+const ARCS = PAIRS.map(([i, j], k) => {
+  const xL = attachX(i, j), xR = attachX(j, i);
+  return { i, j, k, cx: (xL + xR) / 2, a: (xR - xL) / 2, h: [0, 46, 90, 128][j - i], col: PAIR_COL[k] };
+});
+const arcPt = (A, th) => [A.cx + A.a * Math.cos(th), ATT_Y - A.h * Math.sin(th)];
+function arcN(A, th) { const nx = A.h * Math.cos(th), ny = -A.a * Math.sin(th), l = Math.hypot(nx, ny) || 1; return [nx / l, ny / l]; }
+// The point u of the way from i to j along their thread, pushed `off` outwards.
+function along(i, j, u, off = 0) {
+  const A = ARCS[pairOf(i, j)], th = i < j ? Math.PI * (1 - u) : Math.PI * u;
+  const [x, y] = arcPt(A, th), [nx, ny] = arcN(A, th);
+  return [x + nx * off, y + ny * off];
+}
+const quad = (a, c, b, k) => [(1 - k) ** 2 * a[0] + 2 * (1 - k) * k * c[0] + k * k * b[0], (1 - k) ** 2 * a[1] + 2 * (1 - k) * k * c[1] + k * k * b[1]];
+// A card's trip: up from a desk or hand to the sender's insulator, along the
+// thread, then down to the receiver's desk.
+function cardTrip(i, j, u, start, end) {
+  const a0 = [attachX(i, j), ATT_Y - 3], a1 = [attachX(j, i), ATT_Y - 3];
+  if (u < 0.2) return quad(start, [start[0], a0[1]], a0, eio(u / 0.2));
+  if (u > 0.8) return quad(a1, [end[0], a1[1]], end, eio((u - 0.8) / 0.2));
+  return along(i, j, (u - 0.2) / 0.6, 0);
+}
+function handPos(i, side, ang) {
+  return [CLX[i] + S * (side * 20 - 44 * Math.sin(ang)), STAGE_Y + S * (-88 + 44 * Math.cos(ang))];
+}
+
+// ---------------------------------------------------------------- messages
+// Fingerprint glyphs: one per (pair, block). Equal glyphs, equal fingerprints.
+const GLY = { A: [0, 2, 4, 1, 3, 5], B: [5, 3, 0, 2, 4, 6], C: [6, 7, 1, 3, 0, 2] };
+const MSG = [];
+const others = (i) => [0, 1, 2, 3].filter((k) => k !== i);
+function send(kind, from, tos, block, t0, dur, extra = {}) {
+  tos.forEach((to, n) => { const s = t0 + (extra.stagger || 0) * n; MSG.push({ kind, from, to, block, t0: s, t1: s + dur, ...extra }); });
+}
+// Round 1, led by V1, everyone honest.
+const R1 = { card: T.b3 + 0.25, echo: T.b3 + 1.75, ready: T.b4 + 0.1, vote: T.b4 + 1.45, file: T.b4 + 2.25 };
+send('card', 0, [1, 2, 3], 'A', R1.card, 1.1, { stagger: 0.15 });
+for (let i = 0; i < 4; i++) send('echo', i, others(i), 'A', R1.echo + 0.04 * i, 0.85);
+for (let i = 0; i < 4; i++) send('ready', i, others(i), 'A', R1.ready + 0.04 * i, 0.9);
+// Round 2, led by V2, who shows C to V1 and B to V3 and V4.
+const R2 = { card: T.b5 + 0.8, echo: T.b5 + 2.05, ready: T.b6 + 0.1, pull: T.b6 + 0.95, content: T.b6 + 1.5, check: T.b6 + 2.2, ready1: T.b6 + 2.3, vote: T.b6 + 2.95, file: T.b6 + 3.75 };
+send('card', 1, [0], 'C', R2.card, 0.95, { hand: -1 });
+send('card', 1, [2, 3], 'B', R2.card + 0.05, 0.95, { hand: 1, stagger: 0.22 });
+send('echo', 0, [1, 2, 3], 'C', R2.echo, 0.8);
+send('echo', 2, [0, 1, 3], 'B', R2.echo + 0.04, 0.8);
+send('echo', 3, [0, 1, 2], 'B', R2.echo + 0.08, 0.8);
+send('echo', 1, [0], 'C', R2.echo + 0.02, 0.8, { liar: true });
+send('echo', 1, [2, 3], 'B', R2.echo + 0.02, 0.8, { liar: true });
+send('ready', 2, [0, 1, 3], 'B', R2.ready, 0.8);
+send('ready', 3, [0, 1, 2], 'B', R2.ready + 0.04, 0.8);
+send('pull', 0, [2, 3], '', R2.pull, 0.5, { stagger: 0.2 });
+send('card', 2, [0], 'B', R2.content, 0.65);
+send('card', 3, [0], 'B', R2.content + 0.2, 0.65, { dup: true });
+send('ready', 0, [1, 2, 3], 'B', R2.ready1, 0.6);
+
+// ------------------------------------------------------------------ props
+function glyph(g, r, color) {
+  ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineWidth = 1.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  if (g === 0) { ctx.moveTo(0, -r); ctx.lineTo(r, 0); ctx.lineTo(0, r); ctx.lineTo(-r, 0); ctx.closePath(); ctx.fill(); }
+  if (g === 1) { ctx.arc(0, 0, r * 0.72, 0, TAU); ctx.stroke(); }
+  if (g === 2) { ctx.moveTo(0, -r); ctx.lineTo(r * 0.95, r * 0.72); ctx.lineTo(-r * 0.95, r * 0.72); ctx.closePath(); ctx.fill(); }
+  if (g === 3) { ctx.rect(-r * 0.72, -r * 0.72, r * 1.44, r * 1.44); ctx.fill(); }
+  if (g === 4) { ctx.moveTo(-r, 0); ctx.lineTo(r, 0); ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke(); }
+  if (g === 5) { ctx.rect(-r, -r * 0.38, r * 2, r * 0.76); ctx.fill(); }
+  if (g === 6) { circle(-r * 0.55, 0, r * 0.48, color); circle(r * 0.55, 0, r * 0.48, color); }
+  if (g === 7) { ctx.moveTo(-r, r * 0.45); ctx.lineTo(0, -r * 0.55); ctx.lineTo(r, r * 0.45); ctx.stroke(); }
+}
+// An Echo (round) or a Ready (square) carrying a fingerprint.
+function fpToken(x, y, color, g, o = {}) {
+  const { kind = 'echo', rim, alpha = 1, s = 1 } = o;
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha *= alpha; ctx.translate(x, y); ctx.scale(s, s);
+  const shape = () => (kind === 'echo' ? (ctx.beginPath(), ctx.arc(0, 0, 7, 0, TAU)) : rr(-6.5, -6.5, 13, 13, 2.5));
+  shadowOn(1, 1.5, 0.22); shape(); ctx.fillStyle = css(color); ctx.fill(); shadowOff();
+  shape(); ctx.strokeStyle = rim || ink(0.55); ctx.lineWidth = rim ? 1.8 : 0.8; ctx.stroke();
+  glyph(g, 3, C.card);
+  ctx.restore();
+}
+const BLOCK_COL = { A: C.navy, B: C.tealDeep, C: C.brick };
+function blockCard(x, y, label, o = {}) {
+  const { s = 1, alpha = 1, rot = 0, grey = 0 } = o;
+  if (alpha <= 0 || s <= 0) return;
+  const w = 30, h = 21, head = css(mix(BLOCK_COL[label] || C.navy, '#A39F96', grey * 0.85));
+  ctx.save(); ctx.globalAlpha *= alpha; ctx.translate(x, y); ctx.rotate(rot); ctx.scale(s, s);
+  shadowOn(1.5, 2, 0.2); fillRR(-w / 2, -h / 2, w, h, 2, css(mix(C.card, '#DCD6C8', grey))); shadowOff();
+  fillRR(-w / 2, -h / 2, w, h, 2, null, ink(0.55), 0.8);
+  fillRR(-w / 2, -h / 2, w, 5, [2, 2, 0, 0], head);
+  for (let k = 0; k < 3; k++) line(-w / 2 + 4, -h / 2 + 9 + k * 3.6, label ? 1 : w / 2 - 4, -h / 2 + 9 + k * 3.6, ink(0.3), 0.8);
+  if (label) text(label, w / 2 - 7.5, 3.5, `700 12px ${FONT.serif}`, head, 'center');
+  ctx.restore();
+}
+// An open ledger on the desk: round 1 on the left page, round 2 on the right.
+function ledgerBook(i, t) {
+  const [x, y] = BOOK(i), w = 52, h = 30;
+  shadowOn(2, 2, 0.2); fillRR(x - w / 2 - 3, y - h + 3, w + 6, h - 2, 2, '#5B3A22'); shadowOff();
+  fillRR(x - w / 2 - 3, y - h + 3, w + 6, h - 2, 2, null, ink(0.5), 0.7);
+  for (const sd of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(x, y - 2); ctx.lineTo(x, y - h + 3);
+    ctx.quadraticCurveTo(x + sd * w * 0.22, y - h - 1.5, x + sd * w / 2, y - h + 1);
+    ctx.lineTo(x + sd * w / 2, y - 4); ctx.quadraticCurveTo(x + sd * w * 0.22, y - 6, x, y - 2); ctx.closePath();
+    ctx.fillStyle = C.card; ctx.fill(); ctx.strokeStyle = ink(0.4); ctx.lineWidth = 0.6; ctx.stroke();
+    for (let k = 0; k < 3; k++) line(x + sd * 4, y - h + 10 + k * 6, x + sd * (w / 2 - 4), y - h + 9 + k * 6, ink(0.09), 0.6);
+  }
+  fillRR(x - 1.2, y - 6, 2.4, 9, 0.5, C.vermilion);
+  const e1 = seg(t, R1.file + 0.42, R1.file + 0.6), e2 = i !== LIAR ? seg(t, R2.file + 0.42, R2.file + 0.6) : 0;
+  const entry = (px, r, b, a) => withAlpha(a, () => {
+    text(r, px, y - h + 9.5, `600 10.5px ${FONT.sans}`, ink(0.55), 'center');
+    text(b, px, y - h + 21.5, `700 13px ${FONT.serif}`, BLOCK_COL[b], 'center');
+  });
+  entry(x - w / 4, 'R1', 'A', e1);
+  entry(x + w / 4, 'R2', 'B', e2);
+}
+// Desks as in plate II; the post that carries the station's threads stands
+// at the back.
+const DESK_L = -40, DESK_W = 110;
+function desk(i) {
+  const x = CX[i] + DESK_L, w = DESK_W, top = DESK_TOP, color = C.navy;
+  shadowOn(3, 3, 0.16);
+  fillRR(x + 8, top + 30, 7, STAGE_Y - top - 30, 1, css(shade(color, 0.8)));
+  fillRR(x + w - 15, top + 30, 7, STAGE_Y - top - 30, 1, css(shade(color, 0.8)));
+  fillRR(x, top + 8, w, 26, 2, color);
+  fillRR(x - 6, top, w + 12, 9, 2, css(shade(color, 1.3)));
+  shadowOff();
+  fillRR(x, top + 8, w, 26, 2, null, ink(0.5), 0.8);
+  fillRR(x - 6, top, w + 12, 9, 2, null, ink(0.5), 0.8);
+  text('V' + (i + 1), x + w / 2, top + 22, `600 11px ${FONT.sans}`, 'rgba(251,246,234,0.92)', 'center', 'middle', 1.5);
+}
+function leaderPlaque(x, y, a = 1) {
+  withAlpha(a, () => {
+    line(x - 20, y - 10, x - 20, y - 6, ink(0.6), 0.8); line(x + 20, y - 10, x + 20, y - 6, ink(0.6), 0.8);
+    shadowOn(1.5, 2, 0.2); fillRR(x - 29, y - 7, 58, 15, 2, C.gold); shadowOff();
+    fillRR(x - 29, y - 7, 58, 15, 2, null, ink(0.5), 0.8);
+    text('LEADER', x + 0.7, y + 1, `700 10.5px ${FONT.sans}`, C.ink, 'center', 'middle', 1.4);
+  });
+}
+// A voting paddle held up at (x, y): a commit vote shows only a round number.
+function paddle(x, y, label, a) {
+  withAlpha(a, () => {
+    fillRR(x - 1.6, y - 20, 3.2, 22, 1, '#6B4F33');
+    shadowOn(1.5, 2, 0.2); circle(x, y - 26, 10, C.card); shadowOff();
+    circle(x, y - 26, 10, null, ink(0.6), 1);
+    text(label, x, y - 25.5, `700 12px ${FONT.sans}`, C.ink, 'center');
+  });
+}
+function pairKey(A, a, s) {
+  if (a <= 0 || s <= 0) return;
+  const x = A.cx, y = ATT_Y - A.h;
+  withAlpha(a, () => {
+    line(x, y + 1, x, y + 18, ink(0.5), 0.8);
+    keyIcon(x, y + 18 + 9 * 0.62 * s, 0.62 * s, A.col, Math.PI / 2);
+  });
+}
+function thread(A, o = {}) {
+  const { color = A.col, lw = 2, alpha = 1, dash } = o;
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha *= alpha; ctx.strokeStyle = css(color); ctx.lineWidth = lw; ctx.lineCap = 'round';
+  if (dash) ctx.setLineDash(dash);
+  ctx.beginPath();
+  for (let n = 0; n <= 60; n++) { const [x, y] = arcPt(A, Math.PI * (1 - n / 60)); n ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+  ctx.stroke(); ctx.restore();
+}
+
+// -------------------------------------------------------------- the scene
+function backdrop() {
+  ctx.fillStyle = css(C.paper2, 0.7); ctx.fillRect(30, 436, W - 60, STAGE_Y - 436);
+  line(30, 436, W - 30, 436, ink(0.22), 0.9); line(30, 440, W - 30, 440, ink(0.1), 0.7);
+  for (let x = 60; x < W - 30; x += 60) line(x, 446, x, STAGE_Y - 4, ink(0.06), 0.8);
+  floor(STAGE_Y);
+}
+
+function pairMark(k, t) {
+  // round 1: all six pairs agree after the echoes
+  const r1 = eback(seg(t, R1.echo + 0.9 + 0.04 * k, R1.echo + 1.2 + 0.04 * k)) * (1 - seg(t, T.b5 - 0.1, T.b5 + 0.2));
+  if (r1 > 0) return ['check', r1];
+  // round 2: V1 holds C, V3 and V4 hold B; the liar's pairs say nothing
+  const p = eback(seg(t, R2.echo + 0.95, R2.echo + 1.25));
+  if (k === 5) return ['check', p];
+  if (k === 1 || k === 2) {
+    if (t < R2.check) return ['cross', p];
+    return ['check', eback(seg(t, R2.check, R2.check + 0.3))];
+  }
+  return ['check', 0];
+}
+
+function scene(t) {
+  backdrop();
+  for (let i = 0; i < 4; i++) pole(CX[i], STAGE_Y, POLE_H);
+
+  // threads and keys
+  const liarOn = seg(t, R2.card - 0.2, R2.card + 0.2);
+  const hi = win(t, T.b2 + 1.0, T.b3 - 0.1, 0.3);
+  for (const A of ARCS) {
+    const liarArc = A.i === LIAR || A.j === LIAR;
+    const dim = A.k === 1 ? 1 : 1 - 0.65 * hi;
+    thread(A, { alpha: 0.9 * dim * (liarArc ? 1 - liarOn : 1), lw: A.k === 1 ? 2 + 1.2 * hi : 2 });
+    if (liarArc && liarOn > 0) thread(A, { color: C.vermilion, alpha: 0.85 * liarOn, dash: [5, 4], lw: 1.8 });
+  }
+  for (const A of ARCS) {
+    const p = hump(t, T.b2 + 0.15 + 0.12 * A.k, T.b2 + 0.55 + 0.12 * A.k), s = 1 + 0.5 * p;
+    if (p > 0) circle(A.cx, ATT_Y - A.h + 23, 13 * s, css(C.gold, 0.28 * p));
+    pairKey(A, 1 - (A.k === 1 ? 0 : 0.65 * hi), s * (A.k === 1 ? 1 + 0.35 * hi : 1));
+  }
+
+  // in the last beat, the honest validator both groups share is marked on the floor too
+  const hon = eback(seg(t, T.b7 + 1.0, T.b7 + 1.3));
+  if (hon > 0) { ctx.save(); ctx.beginPath(); ctx.ellipse(CLX[2], STAGE_Y + 1, 34 * hon, 7 * hon, 0, 0, TAU); ctx.strokeStyle = C.green; ctx.lineWidth = 2.2; ctx.stroke(); ctx.restore(); }
+
+  // desks first: each post stands behind its desk, each clerk beside it
+  for (let i = 0; i < 4; i++) { desk(i); ledgerBook(i, t); }
+  // the leader's plaque moves from V1 to V2 with the round
+  const mv = eio(seg(t, T.b5, T.b5 + 0.6));
+  leaderPlaque(lerp(CX[0], CX[1], mv) + DESK_L + DESK_W / 2, DESK_TOP + 44 - 14 * hump(mv, 0, 1));
+
+  // clerks
+  const red = seg(t, T.b5 + 0.15, T.b5 + 0.5);
+  const lift = eio(seg(t, T.b5 + 0.3, T.b5 + 0.7)) * (1 - eio(seg(t, R2.card + 0.35, R2.card + 0.8)));
+  for (let i = 0; i < 4; i++) {
+    let who = WHO[i];
+    if (i === LIAR && red > 0) who = { ...PEOPLE.clerk2, coat: mix(PEOPLE.clerk2.coat, C.vermilion, red) };
+    const v1 = i === 0 ? hump(t, T.b3, T.b3 + 1.3) : 0;
+    const vote1 = eio(seg(t, R1.vote, R1.vote + 0.25)) * (1 - eio(seg(t, R1.file - 0.25, R1.file)));
+    const vote2 = i !== LIAR ? eio(seg(t, R2.vote, R2.vote + 0.25)) * (1 - eio(seg(t, R2.file - 0.25, R2.file))) : 0;
+    const vote = Math.max(vote1, vote2);
+    let armR = -0.15 - 1.0 * v1 - 2.75 * vote, armL = 0.15;
+    if (i === LIAR) { armR -= LIFT * lift; armL += LIFT * lift; }
+    const glance = [1, -1, 1, -1][i] * hump(t, 0.5 + 0.2 * i, 2.1 + 0.1 * i);
+    const look = i === 0 ? win(t, T.b6 + 0.9, T.b6 + 2.6, 0.3) + glance : glance;
+    person(CLX[i], STAGE_Y, S, who, { armR, armL, look });
+    if (vote > 0.05) {
+      const [hx, hy] = handPos(i, 1, armR);
+      paddle(hx + 1, hy, vote1 > vote2 ? '1' : '2', seg(vote, 0.55, 0.85));
+    }
+    if (i === LIAR && lift > 0.02) {
+      const inHand = t < R2.card ? seg(lift, 0.6, 0.95) : 1;
+      const [lx, ly] = handPos(i, -1, armL), [rx, ry] = handPos(i, 1, armR);
+      if (t < R2.card) blockCard(lx, ly - 11, 'C', { alpha: inHand });
+      if (t < R2.card + 0.27) blockCard(rx, ry - 11, 'B', { alpha: inHand });
+    }
+  }
+  deskCards(t);
+
+  // messages in flight
+  for (const m of MSG) {
+    if (t < m.t0 || t >= m.t1) continue;
+    const u = seg(t, m.t0, m.t1);
+    if (m.kind === 'card') {
+      const start = m.hand ? (() => { const [hx, hy] = handPos(m.from, m.hand, m.hand < 0 ? 0.15 + LIFT : -0.15 - LIFT); return [hx, hy - 11]; })() : SLOT(m.from);
+      const [x, y] = cardTrip(m.from, m.to, u, start, SLOT(m.to));
+      blockCard(x, y, u < 0.12 ? '' : m.block, { alpha: m.dup ? 1 - seg(u, 0.8, 0.95) : 1 });
+    } else if (m.kind === 'pull') {
+      const e = u * u * (3 - 2 * u), ramp = Math.min(1, u * 8, (1 - u) * 8);
+      const [x, y] = along(m.from, m.to, e, 0);
+      withAlpha(ramp, () => {
+        shadowOn(1, 1.5, 0.2); fillRR(x - 16, y - 7.5, 32, 15, 7.5, C.card); shadowOff();
+        fillRR(x - 16, y - 7.5, 32, 15, 7.5, null, ink(0.6), 0.9);
+        text('PULL', x + 0.5, y + 0.5, `700 10.5px ${FONT.sans}`, C.ink, 'center', 'middle', 0.6);
+      });
+    } else {
+      const e = u * u * (3 - 2 * u), ramp = Math.min(1, u * 8, (1 - u) * 8);
+      const A = ARCS[pairOf(m.from, m.to)];
+      const [x, y] = along(m.from, m.to, e, (m.from < m.to ? 7 : -7) * ramp);
+      fpToken(x, y, A.col, GLY[m.block][A.k], { kind: m.kind, rim: m.liar ? C.vermilion : null, alpha: ramp });
+    }
+  }
+
+  // match marks beside the keys
+  for (const A of ARCS) {
+    const [kind, s] = pairMark(A.k, t);
+    if (s > 0) badge(A.cx + 17, ATT_Y - A.h + 27, s, kind === 'check' ? C.green : C.vermilion, kind, 8);
+  }
+  // V1 holds two readies it can't match
+  const qa = win(t, R2.ready + 0.85, R2.check, 0.2);
+  if (qa > 0) withAlpha(qa, () => {
+    const x = CLX[0] + 43, y = 360;
+    ctx.beginPath(); ctx.moveTo(x - 9, y + 9); ctx.lineTo(x - 22, y + 21); ctx.lineTo(x - 2, y + 12); ctx.closePath();
+    ctx.fillStyle = C.card; ctx.fill(); ctx.strokeStyle = ink(0.5); ctx.lineWidth = 0.9; ctx.stroke();
+    shadowOn(1.5, 2, 0.18); fillRR(x - 15, y - 13, 30, 26, 8, C.card); shadowOff();
+    fillRR(x - 15, y - 13, 30, 26, 8, null, ink(0.5), 0.9);
+    ctx.beginPath(); ctx.moveTo(x - 9.5, y + 8.5); ctx.lineTo(x - 2.5, y + 11.5); ctx.strokeStyle = C.card; ctx.lineWidth = 2; ctx.stroke();
+    text('?', x, y + 1, `italic 700 17px ${FONT.serif}`, C.ochre, 'center');
+  });
+
+  sidebar(t);
+  board(t);
+}
+
+function deskCards(t) {
+  for (let i = 0; i < 4; i++) {
+    const [sx, sy] = SLOT(i), [bx, by] = BOOK(i);
+    // round 1: block A, filed after the commit vote
+    const landA = i === 0 ? -1 : R1.card + 0.15 * (i - 1) + 1.1;
+    const f1 = seg(t, R1.file, R1.file + 0.5);
+    if (t >= landA && f1 <= 0) blockCard(sx, sy, 'A');
+    if (f1 > 0 && f1 < 1) fileCard(sx, sy, bx - 14, by - 16, 'A', f1);
+    // round 2
+    if (i === 0) {
+      const landC = R2.card + 0.95;
+      const aside = eio(seg(t, R2.content + 0.4, R2.content + 0.65)), grey = seg(t, R2.check, R2.check + 0.3);
+      if (t >= landC) blockCard(sx - 14 * aside, sy + aside, 'C', { rot: -0.2 * aside, grey });
+      if (grey > 0) withAlpha(grey, () => line(sx - 14 - 13, sy + 8, sx - 14 + 11, sy - 9, C.vermilion, 1.8));
+    }
+    if (i !== LIAR) {
+      const landB = i === 0 ? R2.content + 0.65 : R2.card + 0.05 + 0.22 * (i - 2) + 0.95;
+      const f2 = seg(t, R2.file, R2.file + 0.5);
+      if (t >= landB && f2 <= 0) blockCard(sx, sy, 'B');
+      if (f2 > 0 && f2 < 1) fileCard(sx, sy, bx + 14, by - 16, 'B', f2);
+    }
+  }
+}
+function fileCard(x0, y0, x1, y1, label, u) {
+  const e = eio(u), [x, y] = quad([x0, y0], [(x0 + x1) / 2, y0 - 34], [x1, y1], e), s = 1 - 0.45 * e;
+  blockCard(x, y, s > 0.88 ? label : '', { s, alpha: 1 - seg(u, 0.75, 1) });
+}
+
+// The round and its leader, at the left; a key to the tokens, at the right.
+function sidebar(t) {
+  const flip = eio(seg(t, T.b5 + 0.05, T.b5 + 0.5));
+  text('ROUND', 82, 240, `600 11px ${FONT.sans}`, ink(0.6), 'center', 'middle', 2);
+  ctx.save(); ctx.beginPath(); ctx.rect(50, 254, 64, 38); ctx.clip();
+  withAlpha(1 - flip, () => text('1', 82, 272 - 30 * flip, `34px ${FONT.didot}`, C.ink, 'center'));
+  withAlpha(flip, () => text('2', 82, 302 - 30 * flip, `34px ${FONT.didot}`, C.ink, 'center'));
+  ctx.restore();
+  text('LEADER', 82, 304, `600 11px ${FONT.sans}`, ink(0.6), 'center', 'middle', 2);
+  text(flip < 0.5 ? 'V1' : 'V2', 82, 320, `600 12px ${FONT.sans}`, flip < 0.5 ? C.ink : C.vermilion, 'center', 'middle', 1);
+
+  const lx = 846, ly = 262;
+  fpToken(lx, ly, C.slate, 0, {});
+  text('echo', lx + 13, ly + 0.5, `italic 12.5px ${FONT.serif}`, ink(0.72));
+  fpToken(lx, ly + 24, C.slate, 0, { kind: 'ready' });
+  text('ready', lx + 13, ly + 24.5, `italic 12.5px ${FONT.serif}`, ink(0.72));
+  blockCard(lx + 4, ly + 52, '', { s: 0.7 });
+  text('block', lx + 19, ly + 52.5, `italic 12.5px ${FONT.serif}`, ink(0.72));
+  text('n = 4, f = 1', lx - 6, ly + 84, `italic 12.5px ${FONT.serif}`, ink(0.72));
+}
+
+// ------------------------------------------------------------------ board
+const BY = 100;
+function label(s, x, y, color = ink(0.7), align = 'center') { text(s, x, y, `600 11.5px ${FONT.sans}`, color, align, 'middle', 0.8); }
+function note(s, x, y, a = 1) { withAlpha(a, () => text(s, x, y, `italic 13px ${FONT.serif}`, ink(0.72), 'center')); }
+// "k" with a subscript pair, e.g. k13, centred at x.
+function kSub(sub, x, y, color, size = 14) {
+  const f0 = `italic ${size}px ${FONT.serif}`, f1 = `italic 10.5px ${FONT.serif}`;
+  const w0 = textW('k', f0), w1 = textW(sub, f1), x0 = x - (w0 + w1 + 1) / 2;
+  text('k', x0, y, f0, color, 'left'); text(sub, x0 + w0 + 1, y + 4, f1, color, 'left');
+}
+
+function board(t) {
+  const a1 = t < 0.3 ? 1 : 1 - seg(t, T.b2 - 0.05, T.b2 + 0.2);
+  const a2 = Math.min(seg(t, T.b2 + 0.2, T.b2 + 0.5), 1 - seg(t, T.b3 - 0.25, T.b3));
+  const a3 = Math.min(seg(t, T.b3 + 0.1, T.b3 + 0.4), 1 - seg(t, T.b5 - 0.25, T.b5));
+  const a4 = Math.min(seg(t, T.b5 + 0.1, T.b5 + 0.4), 1 - seg(t, T.b7 - 0.25, T.b7));
+  const a5 = seg(t, T.b7 + 0.1, T.b7 + 0.4);
+  if (a1 > 0) withAlpha(a1, boardNoSign);
+  if (a2 > 0) withAlpha(a2, () => boardFingerprint(t));
+  if (a3 > 0) withAlpha(a3, () => boardRound1(t));
+  if (a4 > 0) withAlpha(a4, () => boardRound2(t));
+  if (a5 > 0) withAlpha(a5, () => boardQuorum(t));
+}
+
+function strike(x0, y0, x1, y1) {
+  line(x0, y0, x1, y1, C.vermilion, 2.6);
+  line(x0 + 4, y0 + 5, x1 + 4, y1 + 5, C.vermilion, 1.2);
+}
+function boardNoSign() {
+  // a sealed document
+  const x = 330, y = 142;
+  ctx.save(); ctx.translate(x - 36, y - 24);
+  shadowOn(2, 3, 0.16); fillRR(0, 0, 72, 48, 2, C.card); shadowOff();
+  fillRR(0, 0, 72, 48, 2, null, ink(0.5), 0.9);
+  for (let k = 0; k < 4; k++) line(8, 10 + k * 7, k === 3 ? 36 : 62, 10 + k * 7, ink(0.25), 0.8);
+  ctx.restore();
+  waxSeal(x + 22, y + 13, 11, {});
+  strike(x - 46, y + 26, x + 46, y - 26);
+  label('NO SIGNATURES', x, 186);
+  // a public digest
+  const hx = 632;
+  blockCard(hx - 70, y, 'A');
+  arrow(hx - 50, y, hx - 24, y, { color: ink(0.6), lw: 1.2, head: 6 });
+  text('#', hx - 10, y + 1, `26px ${FONT.serif}`, C.ink, 'center');
+  arrow(hx + 4, y, hx + 28, y, { color: ink(0.6), lw: 1.2, head: 6 });
+  fillRR(hx + 34, y - 12, 78, 24, 3, C.card, ink(0.45), 0.9);
+  text('5E1A 9C…', hx + 73, y + 0.5, `12px ${FONT.mono}`, C.ink, 'center');
+  strike(hx - 90, y + 24, hx + 116, y - 24);
+  label('NO PUBLIC HASH', hx + 13, 186);
+  note('Both rest on hard math problems, and Counterfoil assumes none.', W / 2, 210);
+}
+
+const FP = '9C41 E70B 52D8';
+function boardFingerprint(t) {
+  const y = 138, k = Math.floor(seg(t, T.b2 + 0.5, T.b2 + 1.1) * (FP.length + 1));
+  const eq = eback(seg(t, T.b2 + 1.15, T.b2 + 1.4));
+  for (const side of [-1, 1]) {
+    const cx = W / 2 + side * 330, bx = W / 2 + side * 170;
+    blockCard(cx, y, '', { s: 1.25 });
+    label(side < 0 ? 'V1' : 'V3', cx - side * 0, y + 28, C.ink);
+    const ax0 = cx - side * 24, ax1 = bx + side * 86;
+    arrow(ax0, y, ax1, y, { color: ink(0.6), lw: 1.2, head: 6 });
+    keyIcon((ax0 + ax1) / 2 + 4, y - 13, 0.6, C.indigo);
+    kSub('13', (ax0 + ax1) / 2 + 2, y + 13, C.indigo);
+    shadowOn(2, 2, 0.14); fillRR(bx - 80, y - 13, 160, 26, 3, C.card); shadowOff();
+    fillRR(bx - 80, y - 13, 160, 26, 3, null, css(C.indigo, 0.8), 1.1);
+    text(FP.slice(0, k) + (k > FP.length ? ' …' : ''), bx - 66, y + 0.5, `13px ${FONT.mono}`, C.ink, 'left');
+  }
+  withAlpha(eq, () => text('=', W / 2, y + 1, `28px ${FONT.serif}`, C.ink, 'center'));
+  badge(W / 2, y - 26, eq, C.green, 'check', 9);
+  label('FINGERPRINTS, 16 BYTES, SENT ENCRYPTED', W / 2, y + 28, ink(0.62));
+  note('Only V1 and V3 hold this key. Without it, two different blocks collide with probability at most L/p.', W / 2, 200, seg(t, T.b2 + 1.25, T.b2 + 1.55));
+}
+
+// A tally of matching fingerprints: slots for V1..V4, filled as they count.
+const COL_E = 262, COL_R = 552, SW = 30, SGAP = 36;
+function slots(x0, y, fills, liarFill) {
+  for (let k = 0; k < 4; k++) {
+    const x = x0 + k * SGAP, f = fills[k];
+    fillRR(x - SW / 2, y - 10, SW, 20, 4, null, ink(0.28), 0.9);
+    if (f > 0) {
+      ctx.save(); ctx.translate(x, y); ctx.scale(eback(f), eback(f));
+      fillRR(-SW / 2, -10, SW, 20, 4, k === liarFill ? C.vermilion : C.navy);
+      ctx.restore();
+    }
+    text('V' + (k + 1), x, y + 0.5, `600 11px ${FONT.sans}`, f > 0.5 ? C.card : ink(0.35), 'center');
+  }
+}
+function result(x, y, kind, s, msg, color) {
+  if (s <= 0) return;
+  badge(x, y, eback(s), kind === 'check' ? C.green : C.vermilion, kind, 8.5);
+  withAlpha(seg(s, 0.3, 1), () => text(msg, x + 14, y + 0.5, `600 11px ${FONT.sans}`, color, 'left', 'middle', 0.8));
+}
+function headers() {
+  const hy = BY + 14;
+  circle(COL_E + 54 - 64, hy, 4.5, C.ink);
+  text('ECHOES · 3 NEEDED', COL_E + 54 - 54, hy + 0.5, `600 11px ${FONT.sans}`, ink(0.62), 'left', 'middle', 1);
+  fillRR(COL_R + 54 - 68.5, hy - 4.5, 9, 9, 1.5, C.ink);
+  text('READIES · 3 NEEDED', COL_R + 54 - 54, hy + 0.5, `600 11px ${FONT.sans}`, ink(0.62), 'left', 'middle', 1);
+}
+const fillAt = (t, t0) => seg(t, t0, t0 + 0.25);
+function boardRound1(t) {
+  headers();
+  const y = BY + 46;
+  blockCard(150, y, 'A');
+  label('BLOCK A', 172, y, C.ink, 'left');
+  const eT = R1.echo + 0.85, rT = R1.ready + 0.9;
+  slots(COL_E, y, [0, 1, 2, 3].map((k) => fillAt(t, eT + 0.06 * k)), -1);
+  result(COL_E + 3 * SGAP + 34, y, 'check', seg(t, eT + 0.3, eT + 0.6), 'READY', C.green);
+  slots(COL_R, y, [0, 1, 2, 3].map((k) => fillAt(t, rT + 0.06 * k)), -1);
+  result(COL_R + 3 * SGAP + 34, y, 'check', seg(t, rT + 0.3, rT + 0.6), 'DELIVER', C.green);
+  note('Each validator counts fingerprints that match its own copy, including its own echo.', W / 2, BY + 84, Math.min(seg(t, T.b3 + 0.4, T.b3 + 0.7), 1 - seg(t, T.b4 + 0.6, T.b4 + 0.85)));
+  note('Commit votes then carry only the round number, so no block is compared again.', W / 2, BY + 84, seg(t, T.b4 + 0.85, T.b4 + 1.1));
+}
+function boardRound2(t) {
+  headers();
+  const yB = BY + 42, yC = BY + 72;
+  const eT = R2.echo + 0.9, rT = R2.ready + 0.85, r1T = R2.ready1 + 0.6;
+  blockCard(150, yB, 'B'); label('BLOCK B', 172, yB, C.ink, 'left');
+  blockCard(150, yC, 'C'); label('BLOCK C', 172, yC, C.ink, 'left');
+  slots(COL_E, yB, [0, fillAt(t, eT), fillAt(t, eT + 0.06), fillAt(t, eT + 0.12)], LIAR);
+  slots(COL_E, yC, [fillAt(t, eT), fillAt(t, eT + 0.06), 0, 0], LIAR);
+  result(COL_E + 3 * SGAP + 34, yB, 'check', seg(t, eT + 0.35, eT + 0.65), 'READY', C.green);
+  result(COL_E + 3 * SGAP + 34, yC, 'cross', seg(t, eT + 0.35, eT + 0.65), 'ONLY 2', C.vermilion);
+  slots(COL_R, yB, [fillAt(t, r1T), 0, fillAt(t, rT), fillAt(t, rT + 0.06)], LIAR);
+  slots(COL_R, yC, [0, 0, 0, 0], LIAR);
+  result(COL_R + 3 * SGAP + 34, yB, 'check', seg(t, r1T + 0.2, r1T + 0.5), 'DELIVER', C.green);
+  const n1 = Math.min(seg(t, T.b5 + 0.4, T.b5 + 0.7), 1 - seg(t, T.b6 - 0.1, T.b6 + 0.15));
+  note('The liar can echo both blocks, but it is only one of the three echoes needed.', W / 2, BY + 104, n1);
+  note('A pulled block counts only if it matches the fingerprint in its sender’s ready.', W / 2, BY + 104, seg(t, T.b6 + 0.15, T.b6 + 0.4));
+}
+function boardQuorum(t) {
+  const y = BY + 50, xs = [200, 272, 344, 416];
+  const g1 = eout(seg(t, T.b7 + 0.3, T.b7 + 0.7)), g2 = eout(seg(t, T.b7 + 0.6, T.b7 + 1.0)), hon = eback(seg(t, T.b7 + 1.0, T.b7 + 1.3));
+  withAlpha(g2, () => { ctx.save(); ctx.setLineDash([5, 4]); fillRR(xs[0] - 26, y - 27, xs[2] - xs[0] + 52, 54, 27, null, C.vermilion, 1.6); ctx.restore(); });
+  withAlpha(g1, () => fillRR(xs[1] - 22, y - 22, xs[3] - xs[1] + 44, 44, 22, css(C.teal, 0.08), C.teal, 2));
+  withAlpha(g1, () => label('B’S ECHOES', (xs[2] + xs[3]) / 2 + 20, y - 36, C.teal));
+  withAlpha(g2, () => label('THREE ECHOES FOR C?', (xs[0] + xs[1]) / 2 + 12, y + 40, C.vermilion));
+  if (hon > 0) circle(xs[2], y, 19 * hon, null, C.green, 2.4);
+  xs.forEach((x, k) => {
+    shadowOn(1.5, 2, 0.2); circle(x, y, 14, k === LIAR ? C.vermilion : C.navy); shadowOff();
+    text('V' + (k + 1), x, y + 0.5, `600 11px ${FONT.sans}`, C.card, 'center');
+  });
+  const tx = 498;
+  withAlpha(seg(t, T.b7 + 0.5, T.b7 + 0.8), () => text('Two groups of 3 out of 4 always share at least 2.', tx, y - 22, `600 12px ${FONT.sans}`, C.ink, 'left'));
+  withAlpha(seg(t, T.b7 + 0.9, T.b7 + 1.2), () => text('At most one of the four lies, so they share an honest one,', tx, y, `italic 13px ${FONT.serif}`, ink(0.75), 'left'));
+  withAlpha(seg(t, T.b7 + 1.3, T.b7 + 1.6), () => text('who echoes one block only: B and C can\u2019t both get three.', tx, y + 18, `italic 13px ${FONT.serif}`, ink(0.75), 'left'));
+}
+
+runPlate({ plate: 5, title: 'Agreeing without signatures', captions: CAPTIONS, dur: T.dur, scene });
+</script>
+</body>
+</html>

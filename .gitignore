@@ -1,2 +1,7 @@
 /target
 /.claude/
+.DS_Store
+# Rendered videos are built from docs/media/source and kept out of the repository.
+/docs/media/*.mp4
+/docs/media/*.gif
+/docs/media/survey-clips/

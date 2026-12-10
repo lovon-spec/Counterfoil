@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Counterfoil · Plate VII · Bonds and the court</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 600px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="engine.js"></script>
+<script>
+'use strict';
+// Plate VII. A custodian's bond in escrow with no expiry, a refused withdrawal,
+// a dispute nobody can prove, and an arbitrator's ruling. The numbers are the
+// ones the localhost demo runs: bond 1000 for bob, court rules 400 / 600.
+
+const T = { b2: 3.6, b3: 7.4, b4: 11.4, b5: 16.0, dur: 20.6 };
+const CAPTIONS = [
+  [0, 'A custodian locks a bond of 1000 in escrow for Bob. Court is the arbitrator.'],
+  [T.b2, 'It set no expiry, so it can never take the bond back on its own.'],
+  [T.b3, 'Bob says money went missing. MACs are deniable, so nobody can prove it.'],
+  [T.b4, 'The arbitrator they named rules: 400 to Bob, 600 back to the custodian.'],
+  [T.b5, 'The escrow closes exactly once, at the same place in every log.'],
+];
+
+const FLOOR_Y = 505;
+const CU = { x: 204 }, BOB = { x: 642 }, JU = { x: 836 };
+const VAULT = { x: 422, y: 394, r: 70 };
+
+// ------------------------------------------------------------- props
+function coin(x, y, r = 7) { circle(x, y + 1.5, r, '#9C7426'); circle(x, y, r, C.gold, ink(0.45), 0.7); circle(x, y, r * 0.62, null, 'rgba(255,240,200,0.6)', 0.8); }
+function coins(x, y, n, label, o = {}) {
+  const { alpha = 1 } = o;
+  withAlpha(alpha, () => {
+    const cols = Math.ceil(n / 5);
+    for (let c = 0; c < cols; c++) for (let k = 0; k < Math.min(5, n - c * 5); k++) {
+      ctx.save(); ctx.translate(x + c * 15 - (cols - 1) * 7.5, y - k * 4);
+      ctx.beginPath(); ctx.ellipse(0, 1.5, 7, 3, 0, 0, TAU); ctx.fillStyle = '#9C7426'; ctx.fill();
+      ctx.beginPath(); ctx.ellipse(0, 0, 7, 3, 0, 0, TAU); ctx.fillStyle = C.gold; ctx.fill(); ctx.strokeStyle = ink(0.45); ctx.lineWidth = 0.6; ctx.stroke();
+      ctx.restore();
+    }
+    if (label) text(label, x, y + 14, `700 12px ${FONT.sans}`, '#7A5A1E', 'center');
+  });
+}
+function sack(x, y, s, label) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  shadowOn(2, 3, 0.2);
+  ctx.beginPath(); ctx.moveTo(-8, -38); ctx.quadraticCurveTo(-30, -20, -24, 0); ctx.lineTo(24, 0); ctx.quadraticCurveTo(30, -20, 8, -38); ctx.closePath();
+  ctx.fillStyle = '#C9A46A'; ctx.fill(); shadowOff();
+  ctx.strokeStyle = ink(0.5); ctx.lineWidth = 0.9; ctx.stroke();
+  fillRR(-10, -44, 20, 7, 3, '#9C7B48', ink(0.5), 0.8);
+  if (label) text(label, 0, -16, `700 12px ${FONT.sans}`, '#5E4420', 'center');
+  ctx.restore();
+}
+// The vault: a round door on a wall, `open` from 0 to 1 swings it aside.
+function vault(open, contents) {
+  const { x, y, r } = VAULT;
+  // wall
+  shadowOn(3, 3, 0.12); fillRR(x - 112, 286, 224, FLOOR_Y - 286, 4, '#DCCFB2'); shadowOff();
+  fillRR(x - 112, 286, 224, FLOOR_Y - 286, 4, null, ink(0.3), 0.9);
+  for (let yy = 304; yy < FLOOR_Y; yy += 22) line(x - 110, yy, x + 110, yy, ink(0.08), 0.8);
+  text('ESCROW', x, 304, `600 11px ${FONT.sans}`, ink(0.55), 'center', 'middle', 3);
+  // opening
+  circle(x, y, r + 7, '#2B2A2E');
+  circle(x, y, r + 7, null, ink(0.6), 1);
+  if (contents) contents();
+  // door: hinge on the left, foreshortened as it swings
+  const k = Math.cos((open * Math.PI) / 2 * 0.92);
+  ctx.save(); ctx.translate(x - r - 7, y); ctx.scale(k, 1); ctx.translate(r + 7, 0);
+  shadowOn(3, 4, 0.25); circle(0, 0, r, '#9DA4A6'); shadowOff();
+  circle(0, 0, r, null, ink(0.6), 1.2);
+  circle(0, 0, r * 0.82, null, 'rgba(255,255,255,0.35)', 1.2);
+  for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; circle(Math.cos(a) * r * 0.9, Math.sin(a) * r * 0.9, 3, '#7D8587', ink(0.5), 0.6); }
+  // the wheel
+  const turn = open * 2.4;
+  circle(0, 0, r * 0.36, null, '#4A4F52', 4);
+  for (let i = 0; i < 3; i++) { const a = turn + (i * TAU) / 3; line(Math.cos(a) * r * 0.36, Math.sin(a) * r * 0.36, -Math.cos(a) * r * 0.36, -Math.sin(a) * r * 0.36, '#4A4F52', 3.4); }
+  circle(0, 0, 6, '#4A4F52');
+  ctx.restore();
+}
+function bench(x) {
+  shadowOn(3, 3, 0.16);
+  fillRR(x - 92, 402, 184, FLOOR_Y - 402, 3, '#6B4A2E');
+  fillRR(x - 100, 394, 200, 12, 2, '#7E5A39');
+  shadowOff();
+  fillRR(x - 92, 402, 184, FLOOR_Y - 402, 3, null, ink(0.5), 0.9);
+  for (const dx of [-60, 0, 60]) fillRR(x + dx - 22, 420, 44, 64, 2, null, 'rgba(255,230,200,0.22)', 1.2);
+  text('COURT', x, 452, `600 13px ${FONT.sans}`, 'rgba(251,246,234,0.88)', 'center', 'middle', 3);
+}
+function gavel(x, y, a) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+  fillRR(-2, -2, 4, 30, 2, '#5B3A22');
+  fillRR(-12, 22, 24, 12, 3, '#6B4A2E', ink(0.5), 0.8);
+  ctx.restore();
+}
+function bubble(x, y, w, h, tailX, tailY, draw, alpha = 1) {
+  withAlpha(alpha, () => {
+    shadowOn(2, 2, 0.12); fillRR(x, y, w, h, 10, 'rgba(251,246,234,0.98)'); shadowOff();
+    fillRR(x, y, w, h, 10, null, ink(0.4), 0.9);
+    ctx.beginPath(); ctx.moveTo(clamp(tailX, x + 14, x + w - 14) - 8, y + h - 0.5); ctx.lineTo(tailX, tailY); ctx.lineTo(clamp(tailX, x + 14, x + w - 14) + 8, y + h - 0.5);
+    ctx.fillStyle = 'rgba(251,246,234,0.98)'; ctx.fill(); ctx.strokeStyle = ink(0.4); ctx.stroke();
+    draw();
+  });
+}
+
+// ----------------------------------------------------------- the board
+// The escrow record, and the log every validator agrees on.
+function recordCard(t) {
+  const x = 36, y = 98, w = 352, h = 146;
+  shadowOn(2, 3, 0.14); fillRR(x, y, w, h, 3, C.card); shadowOff();
+  fillRR(x, y, w, h, 3, null, ink(0.5), 0.9);
+  fillRR(x + 4, y + 4, w - 8, h - 8, 2, null, ink(0.18), 0.8);
+  text('ESCROW  (custodian, 0)', x + 16, y + 21, `700 12px ${FONT.sans}`, C.ink, 'left', 'middle', 1.2);
+  const settled = seg(t, T.b5 + 0.2, T.b5 + 0.5);
+  text(settled > 0 ? 'closed' : 'open', x + w - 16, y + 21, `italic 13px ${FONT.serif}`, settled > 0 ? C.vermilion : C.green, 'right');
+  line(x + 14, y + 33, x + w - 14, y + 33, ink(0.25), 0.8);
+  const rows = [
+    ['depositor', 'custodian', 0.3], ['beneficiary', 'bob', 0.6], ['arbitrator', 'court', 0.9],
+    ['amount', '1000', 1.2], ['expires', 'never  (round 0)', 1.5],
+  ];
+  rows.forEach(([k, v, at], i) => {
+    const a = seg(t, at, at + 0.3), yy = y + 52 + i * 19;
+    text(k, x + 18, yy, `500 12px ${FONT.sans}`, ink(0.6));
+    withAlpha(a, () => text(v, x + 120, yy, `${k === 'expires' ? 'italic ' : ''}${k === 'expires' ? '13px ' + FONT.serif : '600 12.5px ' + FONT.sans}`, k === 'expires' ? C.vermilion : C.ink));
+    line(x + 118, yy + 8, x + w - 18, yy + 8, ink(0.12), 0.6);
+  });
+  const st = seg(t, T.b5 + 0.2, T.b5 + 0.5);
+  if (st > 0) rubberStamp(x + w - 64, y + 74, 'SETTLED', { color: C.vermilion, s: 1 + 0.8 * (1 - eout(st)), alpha: clamp(st * 2), angle: -0.14, size: 15 });
+}
+const LOG = [
+  { at: 1.9, who: 'custodian', op: 'OpenEscrow 1000, for bob, arbitrator court', out: 'Applied', ok: true },
+  { at: T.b2 + 1.6, who: 'custodian', op: 'RefundEscrow', out: 'Rejected: NotExpired', ok: false, note: 'pays its fee anyway' },
+  { at: T.b4 + 1.7, who: 'court', op: 'ResolveEscrow: 400 to bob', out: 'Applied', ok: true },
+];
+function logCard(t) {
+  const x = 410, y = 98, w = 512, h = 146;
+  shadowOn(2, 3, 0.14); fillRR(x, y, w, h, 3, C.card); shadowOff();
+  fillRR(x, y, w, h, 3, null, ink(0.5), 0.9);
+  text('THE LOG', x + 16, y + 21, `700 12px ${FONT.sans}`, C.ink, 'left', 'middle', 1.2);
+  text('the same on every validator', x + w - 16, y + 21, `italic 13px ${FONT.serif}`, ink(0.6), 'right');
+  line(x + 14, y + 33, x + w - 14, y + 33, ink(0.25), 0.8);
+  LOG.forEach((e, i) => {
+    const a = seg(t, e.at, e.at + 0.35), yy = y + 56 + i * 30;
+    withAlpha(a, () => {
+      text(`#${51 + i * 3}`, x + 18, yy, `600 11px ${FONT.mono}`, ink(0.45));
+      text(e.who, x + 62, yy, `600 12px ${FONT.sans}`, C.ink);
+      text(e.op, x + 62 + textW(e.who, `600 12px ${FONT.sans}`) + 8, yy, `12px ${FONT.mono}`, ink(0.8));
+      const oc = e.ok ? C.green : C.vermilion;
+      text(e.out, x + w - 18, yy, `700 12px ${FONT.sans}`, oc, 'right');
+      if (e.note) text(e.note, x + w - 18, yy + 14, `italic 11.5px ${FONT.serif}`, ink(0.55), 'right');
+    });
+  });
+}
+
+function scene(t) {
+  recordCard(t);
+  logCard(t);
+
+  // ------------------------------------------------------------ stage
+  floor(FLOOR_Y);
+  // the custodian's counter
+  shadowOn(3, 3, 0.16); fillRR(36, 430, 112, FLOOR_Y - 430, 3, C.indigo); fillRR(30, 422, 124, 10, 2, css(shade(C.indigo, 1.3))); shadowOff();
+  fillRR(36, 430, 112, FLOOR_Y - 430, 3, null, ink(0.5), 0.9);
+  text('CUSTODIAN', 92, 466, `600 11px ${FONT.sans}`, 'rgba(251,246,234,0.9)', 'center', 'middle', 1.5);
+
+  // vault: open while the bond goes in, shut, then open again for the ruling
+  const open = Math.max(hump(t, 0.2, 2.9), seg(t, T.b4 + 1.9, T.b4 + 2.6) * (1 - seg(t, T.b5 + 1.6, T.b5 + 2.4)));
+  const inside = seg(t, 1.3, 1.9);
+  const split = seg(t, T.b4 + 2.6, T.b4 + 3.9);
+  vault(open, () => {
+    if (inside > 0 && split <= 0) sack(VAULT.x + 4, VAULT.y + 38, 1.15, '1000');
+  });
+
+  // the bond: carried in by the custodian
+  const carry = seg(t, 0.4, 1.4);
+  if (carry < 1) {
+    const sx = lerp(CU.x + 40, VAULT.x, eio(carry)), sy = lerp(410, VAULT.y + 38, eio(carry)) - 34 * Math.sin(Math.PI * carry);
+    sack(sx, sy, 1.15, '1000');
+  }
+  // the ruling: 400 to Bob, 600 back
+  if (split > 0) {
+    const e = eio(split);
+    sack(lerp(VAULT.x, BOB.x - 46, e), lerp(VAULT.y + 38, FLOOR_Y, e) - 40 * Math.sin(Math.PI * split), 0.9, '400');
+    sack(lerp(VAULT.x, 96, e), lerp(VAULT.y + 38, 422, e) - 60 * Math.sin(Math.PI * split), 1.0, '600');
+  }
+
+  // characters
+  const tug = hump(t, T.b2 + 0.5, T.b2 + 2.6);
+  const custX = CU.x + 62 * eio(seg(t, T.b2 + 0.2, T.b2 + 0.9)) * (1 - eio(seg(t, T.b2 + 2.7, T.b2 + 3.4)));
+  const argue = win(t, T.b3 + 0.2, T.b4 - 0.1, 0.3);
+  person(custX, FLOOR_Y, 1.1, 'custodian', {
+    armR: -0.4 - 1.3 * carry * (1 - carry) * 4 - 1.2 * tug + 0.4 * Math.sin(t * 7) * tug - 0.9 * argue * (0.6 + 0.4 * Math.sin(t * 5)),
+    armL: 0.15 + 0.6 * argue * (0.5 + 0.5 * Math.sin(t * 4 + 1)),
+  });
+  person(BOB.x, FLOOR_Y, 1.1, 'bob', { flip: true, armR: -0.2 - 1.0 * argue * (0.6 + 0.4 * Math.sin(t * 5 + 2)), armL: 0.15 + 2.2 * hump(t, T.b4 + 3.6, T.b5 + 0.6) });
+  const bang = (tt) => Math.max(0, Math.sin(Math.PI * clamp((tt % 0.5) / 0.5)));
+  const ruling = seg(t, T.b4 + 0.4, T.b4 + 1.6), hit = ruling > 0 && ruling < 1 ? bang(t - T.b4 - 0.4) : 0;
+  person(JU.x, 470, 1.1, 'judge', { flip: true, armR: -1.2 - 0.9 * hit, armL: 0.1, hold: { side: 1, draw: () => gavel(0, 0, -1.4 + 0.3 * hit) } });
+  bench(JU.x);
+
+  // refusal
+  const nope = seg(t, T.b2 + 1.6, T.b2 + 1.9);
+  if (nope > 0 && t < T.b3) {
+    rubberStamp(VAULT.x + 8, VAULT.y - 10, 'NOT EXPIRED', { color: C.vermilion, s: 1 + 0.8 * (1 - eout(nope)), alpha: clamp(nope * 2) * (1 - seg(t, T.b3 - 0.5, T.b3 - 0.1)), angle: -0.12, size: 14 });
+  }
+
+  // the dispute: identical seals on both sides' messages
+  const sealCard = (x, y, label) => {
+    shadowOn(1.5, 2, 0.15); fillRR(x, y, 74, 40, 2, C.card); shadowOff();
+    fillRR(x, y, 74, 40, 2, null, ink(0.45), 0.8);
+    text(label, x + 8, y + 13, `600 9.5px ${FONT.sans}`, ink(0.7));
+    line(x + 8, y + 24, x + 44, y + 24, ink(0.25), 0.7); line(x + 8, y + 31, x + 36, y + 31, ink(0.25), 0.7);
+    waxSeal(x + 60, y + 27, 9);
+  };
+  bubble(40, 276, 196, 58, CU.x - 6, 350, () => {
+    text('"I paid him."', 54, 296, `italic 13px ${FONT.serif}`, C.ink);
+    sealCard(150, 285, 'RECEIPT');
+  }, argue);
+  bubble(BOB.x - 96, 276, 204, 58, BOB.x + 2, 350, () => {
+    text('"It never came."', BOB.x - 84, 296, `italic 13px ${FONT.serif}`, C.ink);
+    sealCard(BOB.x + 24, 285, 'MESSAGE');
+  }, argue);
+  withAlpha(win(t, T.b3 + 1.4, T.b4 - 0.1, 0.3), () => {
+    fillRR(VAULT.x - 104, 262, 208, 22, 11, 'rgba(251,246,234,0.97)', css(C.vermilion, 0.6));
+    text('either could have sealed either', VAULT.x, 273.5, `italic 13px ${FONT.serif}`, C.vermilion, 'center');
+  });
+
+  // the arbitrator's choice, spelled out
+  withAlpha(win(t, T.b4 + 1.0, T.b5 + 0.3, 0.3), () => {
+    text('all, part or nothing:', JU.x, 270, `italic 12.5px ${FONT.serif}`, ink(0.72), 'center');
+    text('the arbitrator decides', JU.x, 286, `italic 12.5px ${FONT.serif}`, ink(0.72), 'center');
+  });
+  // every validator records the same closing entry
+  const books = seg(t, T.b5 + 0.6, T.b5 + 1.2);
+  withAlpha(books, () => {
+    for (let i = 0; i < 4; i++) {
+      const bx = 566 + i * 58, by = 266;
+      shadowOn(1.5, 2, 0.15); fillRR(bx, by, 50, 34, 2, C.navy); shadowOff();
+      fillRR(bx + 4, by + 4, 42, 26, 1, C.card);
+      text(`V${i + 1}`, bx + 25, by + 13, `700 10.5px ${FONT.sans}`, C.ink, 'center');
+      text('#57', bx + 25, by + 24, `600 10.5px ${FONT.mono}`, C.vermilion, 'center');
+    }
+    text('closed at entry #57 on every validator', 566 + 112, 314, `italic 12.5px ${FONT.serif}`, ink(0.7), 'center');
+  });
+}
+
+runPlate({ plate: 7, title: 'Bonds and the court', captions: CAPTIONS, dur: T.dur, scene });
+</script>
+</body>
+</html>

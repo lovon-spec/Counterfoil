@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Counterfoil · Plate IV · Making pads</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 600px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="engine.js"></script>
+<script>
+'use strict';
+// Plate IV. Where pad comes from and how it is kept: physical noise, health
+// tests on the raw samples, a Toeplitz extractor, two identical copies carried
+// over in advance, and a pad store whose cursor is saved before any byte is used.
+
+const T = { b2: 3.2, b3: 7.6, b4: 11.6, b5: 15.2, b6: 20.0, dur: 24.0 };
+const RESET = 0.9, LOOP = T.dur - RESET;
+// The workshop runs through beats 1 to 3 and winds down as the courier comes
+// for the reel; mclock(t) is its clock, which stops at MEND. Its motions
+// finish whole cycles by then, so the loop's last frame matches its first.
+const M0 = T.b4 - 0.6, M1 = T.b4 + 0.1, MEND = (M0 + M1) / 2;
+function mclock(t) { if (t <= M0) return t; if (t >= M1) return MEND; const d = t - M0; return M0 + d - (d * d) / (2 * (M1 - M0)); }
+// An angular rate that brings a shape with `sym` symmetry back to the same
+// look after MEND seconds of workshop time.
+const per = (n, sym = TAU) => (n * sym) / MEND;
+const CAPTIONS = [
+  [0, 'Pads start as physical noise, not as a short seed stretched by a formula.'],
+  [T.b2, 'Health tests watch the raw samples. A failing source shuts off and stays off.'],
+  [T.b3, 'A Toeplitz extractor turns many weak bits into fewer uniform ones.'],
+  [T.b4, 'Both ends get identical copies, carried over in advance.'],
+  [T.b5, 'The cursor is saved before pad is used, so not even a crash can reuse a byte.'],
+  [T.b6, 'Every message spends pad. One idle round a second adds up to about 140 MB a day.'],
+];
+
+// ------------------------------------------------------------- helpers
+function hash(a, b) {
+  let h = (Math.imul(a | 0, 0x27D4EB2D) ^ Math.imul((b | 0) + 0x165667B1, 0x9E3779B1)) | 0;
+  h ^= h >>> 15; h = Math.imul(h, 0x85EBCA77); h ^= h >>> 13; h = Math.imul(h, 0xC2B2AE3D); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+const face = (seed, i) => 1 + Math.floor(hash(seed, i) * 6);
+const LBL = `600 11.5px ${FONT.sans}`;
+function lbl(s, x, y, align = 'center', color = ink(0.7), a = 1) { withAlpha(a, () => text(s, x, y, LBL, color, align, 'middle', 0.6)); }
+function note(s, y, a = 1) { withAlpha(a, () => text(s, W / 2, y, `italic 13px ${FONT.serif}`, ink(0.72), 'center')); }
+
+// A level strip of punched tape from x0 to x1, centred on y. Columns scroll
+// right with `shift` and are numbered from the tape's own origin, so two
+// tapes with one seed and one shift carry the same holes. `blank` lists
+// screen ranges that are used up: zeros, no holes.
+function hTape(x0, x1, y, w, o = {}) {
+  const { seed = 1, shift = 0, col = 5.2, blank = [], tint = C.tape, alpha = 1, period = 0 } = o;
+  if (x1 - x0 < 0.5 || alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha *= alpha;
+  ctx.fillStyle = tint; ctx.fillRect(x0, y - w / 2, x1 - x0, w);
+  for (const [a, b] of blank) {
+    const l = Math.max(x0, a), r = Math.min(x1, b);
+    if (r > l) { ctx.fillStyle = C.blank; ctx.fillRect(l, y - w / 2, r - l, w); }
+  }
+  const edge = css(C.tapeEdge, 0.9);
+  ctx.strokeStyle = edge; ctx.lineWidth = 0.8; ctx.strokeRect(x0, y - w / 2, x1 - x0, w);
+  const rows = [-0.32, -0.15, 0.15, 0.32];
+  const k0 = Math.floor((x0 - shift) / col) - 1, k1 = Math.ceil((x1 - shift) / col) + 1;
+  for (let k = k0; k <= k1; k++) {
+    const x = shift + (k + 0.5) * col;
+    if (x < x0 + w * 0.08 || x > x1 - w * 0.08) continue;
+    if (blank.some(([a, b]) => x >= a && x <= b)) continue;
+    ctx.fillStyle = C.hole;
+    const kk = period ? ((k % period) + period) % period : k;
+    for (let r = 0; r < 4; r++) if (hash(seed * 7 + r, kk) < 0.5) { ctx.beginPath(); ctx.arc(x, y + rows[r] * w, w * 0.065, 0, TAU); ctx.fill(); }
+    ctx.fillStyle = 'rgba(59,51,38,0.45)'; ctx.beginPath(); ctx.arc(x, y, w * 0.035, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+// One of the two points where circles (x0, y0, r0) and (x1, y1, r1) meet.
+function meet(x0, y0, r0, x1, y1, r1, lower = true) {
+  const dx = x1 - x0, dy = y1 - y0, d = Math.hypot(dx, dy) || 1;
+  const a = (r0 * r0 - r1 * r1 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, r0 * r0 - a * a));
+  const mx = x0 + (a * dx) / d, my = y0 + (a * dy) / d;
+  const p = [mx - (h * dy) / d, my + (h * dx) / d], q = [mx + (h * dy) / d, my - (h * dx) / d];
+  return (p[1] > q[1]) === lower ? p : q;
+}
+function hexPath(cx, cy, r, a) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) { const q = a + (i * TAU) / 6; i ? ctx.lineTo(cx + Math.cos(q) * r, cy + Math.sin(q) * r) : ctx.moveTo(cx + Math.cos(q) * r, cy + Math.sin(q) * r); }
+  ctx.closePath();
+}
+// A half-round gauge; v in [0, 1], the red zone from `red` to 1.
+function dial(x, y, r, v, o = {}) {
+  const { red = 0.78, needle = C.ink } = o;
+  shadowOn(1.5, 2, 0.16);
+  ctx.beginPath(); ctx.arc(x, y, r, Math.PI, TAU); ctx.closePath(); ctx.fillStyle = C.card; ctx.fill();
+  shadowOff();
+  ctx.beginPath(); ctx.arc(x, y, r - 1.5, Math.PI + red * Math.PI, TAU); ctx.arc(x, y, r * 0.66, TAU, Math.PI + red * Math.PI, true); ctx.closePath();
+  ctx.fillStyle = css(C.vermilion, 0.8); ctx.fill();
+  for (let i = 0; i <= 8; i++) { const a = Math.PI + (i / 8) * Math.PI; line(x + Math.cos(a) * r * 0.72, y + Math.sin(a) * r * 0.72, x + Math.cos(a) * r * 0.9, y + Math.sin(a) * r * 0.9, ink(0.45), 0.8); }
+  ctx.beginPath(); ctx.arc(x, y, r, Math.PI, TAU); ctx.closePath(); ctx.strokeStyle = ink(0.6); ctx.lineWidth = 1; ctx.stroke();
+  const a = Math.PI + clamp(v) * Math.PI;
+  line(x, y, x + Math.cos(a) * r * 0.84, y + Math.sin(a) * r * 0.84, needle, 1.7);
+  circle(x, y, Math.max(2, r * 0.1), C.ink);
+}
+function bolt(x, y, s, a = 1) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha *= a; ctx.translate(x, y); ctx.scale(s, s);
+  ctx.beginPath(); ctx.moveTo(4, -24); ctx.lineTo(-7, 2); ctx.lineTo(0, 2); ctx.lineTo(-5, 24); ctx.lineTo(9, -4); ctx.lineTo(2, -4); ctx.lineTo(8, -24); ctx.closePath();
+  shadowOn(1.5, 2, 0.22); ctx.fillStyle = C.gold; ctx.fill(); shadowOff();
+  ctx.strokeStyle = ink(0.75); ctx.lineWidth = 1; ctx.lineJoin = 'round'; ctx.stroke();
+  ctx.restore();
+}
+// A pole with a pennant: the durable cursor.
+function cursorFlag(x, yBase, glow = 0) {
+  line(x, yBase, x, yBase - 46, C.ink, 1.6);
+  shadowOn(1.5, 2, 0.2);
+  ctx.beginPath(); ctx.moveTo(x, yBase - 46); ctx.lineTo(x + 66, yBase - 46); ctx.lineTo(x + 58, yBase - 37); ctx.lineTo(x + 66, yBase - 28); ctx.lineTo(x, yBase - 28); ctx.closePath();
+  ctx.fillStyle = css(mix(C.brass, C.gold, glow)); ctx.fill(); shadowOff();
+  ctx.strokeStyle = ink(0.6); ctx.lineWidth = 0.9; ctx.stroke();
+  text('CURSOR', x + 5, yBase - 36.5, `700 10.5px ${FONT.sans}`, 'rgba(251,246,234,0.96)', 'left', 'middle', 0.8);
+  circle(x, yBase, 2.6, C.ink);
+}
+// reel() hands circle() an [r, g, b] array for its flange, which canvas ignores,
+// so the flange takes the last fill style; set it to the cream plate II shows.
+function spool(x, y, r, o) { ctx.fillStyle = C.card; reel(x, y, r, o); }
+function caseBag(sealed = 0) { // drawn with the handle at the origin
+  ctx.strokeStyle = '#3A2A1C'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(0, 4, 5, Math.PI, 0); ctx.stroke();
+  shadowOn(1.5, 2, 0.22); fillRR(-17, 4, 34, 23, 3, '#7A4E2D'); shadowOff();
+  fillRR(-17, 4, 34, 23, 3, null, ink(0.6), 0.9);
+  line(-17, 11, 17, 11, 'rgba(0,0,0,0.3)', 0.9);
+  fillRR(-11, 8.5, 5, 5, 1, C.brass); fillRR(6, 8.5, 5, 5, 1, C.brass);
+  if (sealed > 0) waxSeal(0, 17.5, 6 * sealed, { glyph: '' });
+}
+
+// --------------------------------------------------------------- stage
+const STAGE_Y = 505;
+const AL = { x: 56, s: 1.05 };
+const CAGE = { x: 142, y: 396, r: 40 };
+const BELT = { x0: 178, x1: 270, y: 452 };
+const CAB = { x: 270, y: 338, w: 170, h: 148 };
+const RACK = { x: 502, yA: 382, yB: 442, r: 21 };
+const CO = { x0: 604, x1: 672, s: 1.05 };
+const DESK = { x: 712, w: 130 };
+const V1R = { x: 826, y: 432 };
+const V1 = { x: 884 };
+
+function shed(x, y, w, h) {
+  const teeth = 5, tw = w / teeth, th = 24, col = '#E6DCC6';
+  shadowOn(3, 3, 0.1);
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - h - th);
+  for (let i = 0; i < teeth; i++) { ctx.lineTo(x + (i + 1) * tw, y - h); if (i < teeth - 1) ctx.lineTo(x + (i + 1) * tw, y - h - th); }
+  ctx.lineTo(x + w, y); ctx.closePath();
+  ctx.fillStyle = col; ctx.fill(); shadowOff();
+  ctx.strokeStyle = ink(0.22); ctx.lineWidth = 0.9; ctx.stroke();
+  for (let i = 0; i < teeth; i++) line(x + i * tw + 4, y - h - th + 6, x + i * tw + 4, y - h - 2, 'rgba(201,150,58,0.35)', 3);
+  ctx.fillStyle = css(shade(col, 0.95)); ctx.fillRect(x, y - h - 4, w, 4);
+  for (let i = 0; i < 10; i++) {
+    const wx = x + 18 + (i * (w - 54)) / 9, wy = y - h + 14;
+    fillRR(wx, wy, 18, 42, 1, css(shade(col, 0.88)), ink(0.2), 0.8);
+    line(wx + 9, wy, wx + 9, wy + 42, ink(0.16), 0.6); line(wx, wy + 21, wx + 18, wy + 21, ink(0.16), 0.6);
+  }
+}
+function desk(x, w, color, label) {
+  const top = 448;
+  shadowOn(3, 3, 0.16);
+  fillRR(x + 8, top + 30, 7, STAGE_Y - top - 30, 1, css(shade(color, 0.8)));
+  fillRR(x + w - 15, top + 30, 7, STAGE_Y - top - 30, 1, css(shade(color, 0.8)));
+  fillRR(x, top + 8, w, 26, 2, color);
+  fillRR(x - 6, top, w + 12, 9, 2, css(shade(color, 1.3)));
+  shadowOff();
+  fillRR(x, top + 8, w, 26, 2, null, ink(0.5), 0.8);
+  fillRR(x - 6, top, w + 12, 9, 2, null, ink(0.5), 0.8);
+  if (label) text(label, x + 18, top + 22, `600 11px ${FONT.sans}`, 'rgba(251,246,234,0.92)', 'center', 'middle', 1.5);
+}
+
+function cage(t) {
+  const { x, y, r } = CAGE, a = per(3) * t;
+  ctx.save(); shadowOn(2, 3, 0.16);
+  ctx.strokeStyle = '#6B4F33'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x - 32, STAGE_Y - 2); ctx.lineTo(x, y); ctx.lineTo(x + 32, STAGE_Y - 2); ctx.stroke();
+  shadowOff(); ctx.restore();
+  // back face of the drum
+  hexPath(x + 6, y - 6, r, a); ctx.fillStyle = 'rgba(226,214,188,0.75)'; ctx.fill(); ctx.strokeStyle = ink(0.3); ctx.lineWidth = 1; ctx.stroke();
+  // dice tumbling about the bottom of the drum
+  for (let k = 0; k < 4; k++) {
+    const p = k * 1.7 + 0.4;
+    const phi = 0.85 * Math.sin(per(4) * t + p) + 0.35 * Math.sin(per(7) * t + 2 * p);
+    const rho = r * (0.42 + 0.1 * Math.sin(per(3) * t + 2 * p));
+    const hop = 13 * Math.pow(Math.max(0, Math.sin(per(5) * t + 1.3 * p)), 6);
+    const n = Math.floor((34 * t) / MEND + p * 2) % 34;
+    die(x + rho * Math.sin(phi), y + rho * Math.cos(phi) - hop, 13, face(40 + k, n), per(16, Math.PI / 2) * t * (k % 2 ? 1 : -1) + p);
+  }
+  // front face, bars to the back, spokes
+  hexPath(x, y, r, a); ctx.strokeStyle = ink(0.78); ctx.lineWidth = 1.7; ctx.stroke();
+  for (let i = 0; i < 6; i++) {
+    const q = a + (i * TAU) / 6, cx = Math.cos(q) * r, cy = Math.sin(q) * r;
+    line(x + cx, y + cy, x + 6 + cx, y - 6 + cy, ink(0.5), 1);
+    line(x + cx * 0.3, y + cy * 0.3, x + cx, y + cy, ink(0.35), 0.8);
+  }
+  // hand wheel
+  circle(x, y, 11, null, C.brass, 2.6);
+  for (let i = 0; i < 4; i++) { const q = a + (i * TAU) / 4; line(x, y, x + Math.cos(q) * 11, y + Math.sin(q) * 11, C.brass, 1.6); }
+  circle(x, y, 3, C.ink);
+}
+// Alice turns the drum through a rod on the hand wheel's knob.
+function alice(t, tt) {
+  const { x, y } = CAGE, a = per(3) * t, s = AL.s;
+  const kx = x + Math.cos(a) * 11, ky = y + Math.sin(a) * 11;
+  const sx = AL.x + 20 * s, sy = STAGE_Y - 88 * s;
+  const [hx, hy] = meet(sx, sy, 44 * s, kx, ky, 46, true);
+  person(AL.x, STAGE_Y, s, 'alice', { armR: Math.atan2(-(hx - sx), hy - sy), armL: 0.12, look: win(tt, T.b2 + 0.3, T.b3 - 0.3, 0.3) });
+  line(hx, hy, kx, ky, '#6B4F33', 3);
+  circle(kx, ky, 3.4, C.brass, ink(0.6), 0.8);
+  circle(hx, hy, 5.5 * s, css(PEOPLE.alice.skin));
+}
+function belt(t) {
+  const { x0, x1, y } = BELT;
+  fillRR(x0 + 14, y + 8, 5, STAGE_Y - y - 8, 1, '#4A4744'); fillRR(x1 - 22, y + 8, 5, STAGE_Y - y - 8, 1, '#4A4744');
+  shadowOn(2, 3, 0.16); fillRR(x0, y, x1 - x0, 9, 4.5, '#3E3A36'); shadowOff();
+  for (let k = 0; k < 12; k++) { const px = x0 + 6 + ((k * 9 + (t * 80 * 3) / MEND) % (x1 - x0 - 12)); line(px, y + 2.5, px, y + 6.5, 'rgba(251,246,234,0.25)', 1); }
+  circle(x0 + 4.5, y + 4.5, 2.6, '#9A958A'); circle(x1 - 4.5, y + 4.5, 2.6, '#9A958A');
+  // the chute from the drum
+  ctx.save(); ctx.beginPath(); ctx.moveTo(166, 430); ctx.lineTo(190, 446); ctx.lineTo(186, 450); ctx.lineTo(160, 434); ctx.closePath(); ctx.fillStyle = '#8E8A80'; ctx.fill(); ctx.strokeStyle = ink(0.5); ctx.lineWidth = 0.8; ctx.stroke(); ctx.restore();
+  // raw samples riding into the cabinet
+  ctx.save(); ctx.beginPath(); ctx.rect(x0, y - 20, x1 - x0, 20); ctx.clip();
+  const gap = 24, v = (11 * gap) / MEND, p = t * v;
+  for (let k = Math.floor((p - (x1 - x0)) / gap) - 1; k <= Math.floor(p / gap) + 1; k++) {
+    const px = x0 + 12 + p - k * gap;
+    if (px < x0 + 6 || px > x1 + 8) continue;
+    die(px, y - 6.5, 11, face(7, ((k % 11) + 11) % 11), 0);
+  }
+  ctx.restore();
+}
+function namePlate(x, y, s, hot) {
+  const w = textW(s, `700 10.5px ${FONT.sans}`, 1.1) + 14;
+  fillRR(x - w / 2, y - 8, w, 16, 2, css(mix(C.brass, C.gold, hot)), ink(0.55), 0.8);
+  text(s, x + 0.5, y + 0.5, `700 10.5px ${FONT.sans}`, '#2A2116', 'center', 'middle', 1.1);
+}
+function cabinet(t, tt) {
+  const { x, y, w, h } = CAB;
+  fillRR(x + 10, y + h, 8, STAGE_Y - y - h, 1, '#1A2433'); fillRR(x + w - 18, y + h, 8, STAGE_Y - y - h, 1, '#1A2433');
+  shadowOn(3, 3, 0.18); fillRR(x, y, w, h, 4, C.navy); shadowOff();
+  fillRR(x, y, w, h, 4, null, ink(0.6), 1);
+  line(x + 78, y + 8, x + 78, y + h - 8, 'rgba(251,246,234,0.22)', 1);
+  const hot2 = win(tt, T.b2, T.b3, 0.3), hot3 = win(tt, T.b3, T.b4, 0.3);
+  namePlate(x + 39, y + 16, 'TESTS', hot2);
+  namePlate(x + 124, y + 16, 'EXTRACTOR', hot3);
+  // two gauges, needles flickering low, lamps green
+  const j1 = 0.18 + 0.1 * Math.abs(Math.sin(per(19, Math.PI) * t)) + 0.05 * Math.sin(per(24) * t), j2 = 0.3 + 0.06 * Math.sin(per(6) * t);
+  dial(x + 21, y + 58, 14, j1); dial(x + 57, y + 58, 14, j2);
+  circle(x + 21, y + 74, 3.6, C.green, ink(0.5), 0.6); circle(x + 57, y + 74, 3.6, C.green, ink(0.5), 0.6);
+  // the extractor's window and gears
+  circle(x + 124, y + 82, 30, '#E9DFC8', ink(0.6), 1);
+  ctx.save(); ctx.beginPath(); ctx.arc(x + 124, y + 82, 29, 0, TAU); ctx.clip();
+  gear(x + 113, y + 76, 13, 10, per(29, TAU / 10) * t, C.brass); gear(x + 136, y + 92, 9.5, 8, -per(32, TAU / 8) * t + 0.2, C.ochre);
+  ctx.restore();
+  circle(x + 124, y + 82, 30, null, 'rgba(255,255,255,0.35)', 1.2);
+  // slots: samples in at the left, two tapes out at the right
+  fillRR(x - 2, BELT.y - 12, 5, 20, 1, '#121822');
+  fillRR(x + w - 3, RACK.yA + 4, 5, 16, 1, '#121822'); fillRR(x + w - 3, RACK.yB + 4, 5, 16, 1, '#121822');
+}
+function rack(t, bThere) {
+  const { x, yA, yB, r } = RACK;
+  fillRR(x - 3, yA - 28, 6, STAGE_Y - yA + 26, 2, '#6B4F33'); fillRR(x - 24, STAGE_Y - 7, 48, 7, 2, '#6B4F33');
+  const sh = (t * 15 * 5.2) / MEND, turn = per(5, TAU / 3) * t;
+  hTape(CAB.x + CAB.w + 2, x, yA + 12, 12, { seed: 3, shift: sh, period: 15 });
+  hTape(CAB.x + CAB.w + 2, x, yB + 12, 12, { seed: 3, shift: sh, period: 15 });
+  spool(x, yA, r, { turn, fill: 0.62 });
+  circle(x, yB, 3, C.ink);
+  if (bThere > 0) spool(x, yB, r * bThere, { turn, fill: 0.62 });
+}
+
+function stage(t) {
+  shed(30, STAGE_Y, 568, 148);
+  building(680, STAGE_Y, 246, 160, { kind: 'bank', color: '#E2D5B9' });
+  text('CLEARING HOUSE', 803, STAGE_Y - 160 + 6.5, `600 10.5px ${FONT.sans}`, ink(0.6), 'center', 'middle', 2.2);
+  floor(STAGE_Y);
+
+  // V1's desk; its reel arrives with the courier and is spent from the far end
+  desk(DESK.x, DESK.w, C.navy, 'V1');
+  const mount = seg(t, T.b4 + 3.0, T.b4 + 3.45);
+  const used = 22 * eout(seg(t, T.b5 + 0.6, T.b6)) + 18 * seg(t, T.b6, LOOP);
+  if (mount >= 1) {
+    hTape(DESK.x + 44, V1R.x, 470, 15, { seed: 3, blank: [[DESK.x + 44, DESK.x + 44 + used]] });
+    spool(V1R.x, V1R.y, 17, { turn: -used * 0.08, fill: 0.85 - used / 140 });
+  } else { fillRR(V1R.x - 1.5, V1R.y, 3, 16, 1, C.ink); circle(V1R.x, V1R.y, 3, C.ink); }
+
+  // The machine is animated on twos, like paper-cut stop motion: half the
+  // changed frames in the GIF, and the same look.
+  const mt = mclock(Math.floor(t * 10) / 10);
+  cage(mt); belt(mt); cabinet(mt, t);
+  // reel B is lifted out for the courier and later replaced by a fresh one
+  const lift = seg(t, T.b4 + 0.15, T.b4 + 0.65);
+  const bThere = t < T.b4 + 0.15 ? 1 : eback(seg(t, T.b5 + 1.4, T.b5 + 1.8));
+  rack(mt, bThere);
+  alice(mt, t);
+
+  // the courier: packs, seals, walks over, hands it in, walks back
+  const w1 = seg(t, T.b4 + 0.95, T.b4 + 2.8), w2 = seg(t, T.b6 + 0.3, T.b6 + 2.6);
+  const cx = lerp(CO.x0, CO.x1, eio(w1)) + lerp(0, CO.x0 - CO.x1, eio(w2));
+  const bob = 2.4 * Math.abs(Math.sin(t * 9)) * Math.max(Math.sin(Math.PI * w1), Math.sin(Math.PI * w2));
+  const sealed = seg(t, T.b4 + 0.7, T.b4 + 0.9) * (1 - seg(t, T.b4 + 2.95, T.b4 + 3.15));
+  const reach = hump(t, T.b4 + 2.8, T.b4 + 3.4), arm = -0.12 - 0.5 * reach;
+  person(cx, STAGE_Y, CO.s, 'courier', { armR: arm, armL: 0.12, bob, hold: { side: 1, draw: () => { ctx.save(); ctx.rotate(-arm); caseBag(sealed); ctx.restore(); } } });
+  const work = hump(t, T.b4 + 3.0, T.b4 + 3.6) + 0.6 * hump(t, T.b5 + 0.6, T.b5 + 1.6) + 0.6 * hump(t, T.b5 + 3.4, T.b5 + 4.4);
+  const jolt = hump(t, T.b5 + 1.85, T.b5 + 2.4);  // the crash on the board
+  person(V1.x, STAGE_Y, 1.05, 'clerk', { flip: true, armR: -0.2 - 0.9 * work - 2.4 * jolt, armL: 0.1 + 0.5 * jolt, bob: 5 * jolt });
+
+  // the reel in transit: into the case, then out onto V1's spindle
+  const hand = (px) => [px + 20 * CO.s - 44 * CO.s * Math.sin(arm), STAGE_Y - 88 * CO.s + 44 * CO.s * Math.cos(arm)];
+  if (lift > 0 && lift < 1) {
+    const [hx, hy] = hand(cx), e = eio(lift);
+    const px = lerp(RACK.x, hx, e), py = lerp(RACK.yB, hy + 16, e) - 40 * Math.sin(Math.PI * e);
+    spool(px, py, RACK.r * lerp(1, 0.55, e), { turn: t, fill: 0.62 });
+  }
+  if (mount > 0 && mount < 1) {
+    const [hx, hy] = hand(cx), e = eio(mount);
+    const px = lerp(hx, V1R.x, e), py = lerp(hy + 16, V1R.y, e) - 34 * Math.sin(Math.PI * e);
+    spool(px, py, lerp(RACK.r * 0.55, 17, e), { turn: t, fill: 0.85 });
+  }
+}
+
+// ---------------------------------------------------------- blackboard
+// Beats 1 and 2: the stream of raw samples, and the two continuous tests.
+const SR = { L: 60, R: 410, h: 36, s: 22, gap: 30, v: 80 };
+const ROW_A = 140, ROW_B = 214;
+const RCT_CUT = 5, APT_CUT = 10, APT_W = 16;
+const DIAL_R = { x: 500 }, DIAL_P = { x: 660 };
+const faceA = (k) => face(11, k);
+const KB = 14;
+const faceB = (k) => (k < KB ? face(12, k) : 4);
+const tB0 = T.b2 + 1.0 - (SR.R - SR.L + KB * SR.gap) / SR.v;  // tile KB leaves the card at b2 + 1.0
+// Samples arrive one at a time: each step moves the stream one tile along.
+const STEP = SR.gap / SR.v;
+function ticker(tt) { const k = Math.floor(tt / STEP); return (k + eio(clamp((tt - k * STEP) / (0.4 * STEP)))) * SR.gap; }
+const lastOut = (tt) => Math.floor((ticker(tt) - (SR.R - SR.L)) / SR.gap);
+function runAt(f, e) { let n = 1; while (n < 30 && f(e - n) === f(e)) n++; return n; }
+function aptAt(f, e, w0) { const s = w0 + Math.floor((e - w0) / APT_W) * APT_W; let c = 0; for (let i = s; i <= e; i++) if (f(i) === f(s)) c++; return c; }
+const TRIP = (() => { for (let t = T.b2; t < T.b3; t += 0.0025) { const e = lastOut(t - tB0); if (e >= KB && runAt(faceB, e) >= RCT_CUT) return t; } return Infinity; })();
+
+function streamCard(y, tt, f, o = {}) {
+  const { alpha = 1, gray = 0 } = o;
+  withAlpha(alpha, () => {
+    shadowOn(2, 3, 0.16); fillRR(SR.L, y - SR.h / 2, SR.R - SR.L, SR.h, 3, C.card); shadowOff();
+    ctx.save(); ctx.beginPath(); ctx.rect(SR.L + 1, y - SR.h / 2, SR.R - SR.L - 2, SR.h); ctx.clip();
+    const p = ticker(tt);
+    for (let k = Math.floor((p - (SR.R - SR.L)) / SR.gap) - 1; k <= Math.floor(p / SR.gap) + 1; k++) die(SR.L + p - k * SR.gap, y, SR.s, f(k), 0);
+    if (gray > 0) { ctx.fillStyle = `rgba(234,224,202,${0.6 * gray})`; ctx.fillRect(SR.L, y - SR.h / 2, SR.R - SR.L, SR.h); }
+    ctx.restore();
+    fillRR(SR.L, y - SR.h / 2, SR.R - SR.L, SR.h, 3, null, ink(0.45), 0.9);
+  });
+}
+function board12(t) {
+  const out = 1 - seg(t, T.b3 - 0.25, T.b3);
+  const a1 = 1 - seg(t, T.b2 - 0.25, T.b2);
+  const a2 = seg(t, T.b2, T.b2 + 0.35) * out;
+  streamCard(ROW_A, t, faceA, { alpha: out });
+  lbl('RAW SAMPLES', (SR.L + SR.R) / 2, ROW_A + 34, 'center', ink(0.7), a1);
+  if (a1 > 0) withAlpha(a1, () => {
+    // what is not used: a short seed stretched by a formula
+    const y = ROW_A;
+    bitGrid(556, y - 7, 4, 1, 14, (c) => [1, 0, 1, 1][c], {});
+    arrow(622, y, 648, y, { color: ink(0.55), lw: 1.2, head: 6 });
+    gear(676, y, 15, 9, 0.2, '#B9B2A2'); text('f', 676, y + 0.5, `italic 15px ${FONT.serif}`, C.ink, 'center');
+    arrow(702, y, 726, y, { color: ink(0.55), lw: 1.2, head: 6 });
+    bitGrid(738, y - 7, 11, 1, 14, (c) => (hash(77, c) < 0.5 ? 1 : 0), {});
+    lbl('A SHORT SEED, STRETCHED BY A FORMULA', 726, y + 34);
+    rubberStamp(818, y - 1, 'NOT USED', { color: C.vermilion, size: 13, angle: -0.07 });
+    note('Every output bit is backed by fresh physical entropy.', 218);
+  });
+  if (a2 <= 0) return;
+  withAlpha(a2, () => {
+    lbl('A HEALTHY SOURCE', (SR.L + SR.R) / 2, ROW_A + 34);
+    lbl('REPETITION COUNT', DIAL_R.x, 108); lbl('ADAPTIVE PROPORTION', DIAL_P.x, 108);
+    // healthy row
+    const eA = lastOut(t);
+    arrow(SR.R + 6, ROW_A, DIAL_R.x - 30, ROW_A, { color: ink(0.55), lw: 1.2, head: 6 });
+    dial(DIAL_R.x, ROW_A + 12, 24, 0.86 * runAt(faceA, eA) / RCT_CUT);
+    dial(DIAL_P.x, ROW_A + 12, 24, 0.86 * aptAt(faceA, eA, 0) / APT_CUT);
+    const okA = seg(t, T.b2 + 0.5, T.b2 + 0.8);
+    badge(DIAL_R.x + 36, ROW_A - 6, 0.7 * eback(okA), C.green, 'check');
+    badge(DIAL_P.x + 36, ROW_A - 6, 0.7 * eback(okA), C.green, 'check');
+    arrow(DIAL_P.x + 52, ROW_A, 740, ROW_A, { color: ink(0.55), lw: 1.2, head: 6 });
+    lbl('ON TO THE EXTRACTOR', 748, ROW_A, 'left');
+  });
+  // the stuck source: same value again and again, until the latch drops
+  const aB = seg(t, T.b2 + 0.8, T.b2 + 1.1) * out;
+  if (aB <= 0) return;
+  withAlpha(aB, () => {
+    const tt = Math.min(t, TRIP) - tB0, eB = lastOut(tt), tripped = t >= TRIP;
+    streamCard(ROW_B, tt, faceB, { gray: seg(t, TRIP, TRIP + 0.4) });
+    lbl('A SOURCE THAT STICKS', (SR.L + SR.R) / 2, ROW_B + 34, 'center', C.vermilion);
+    arrow(SR.R + 6, ROW_B, DIAL_R.x - 30, ROW_B, { color: ink(0.55), lw: 1.2, head: 6 });
+    const run = eB >= KB ? runAt(faceB, eB) : 1;
+    dial(DIAL_R.x, ROW_B + 12, 24, 0.86 * run / RCT_CUT, { needle: tripped ? C.vermilion : C.ink });
+    dial(DIAL_P.x, ROW_B + 12, 24, 0.86 * (eB >= KB ? aptAt(faceB, eB, KB) : 1) / APT_CUT);
+    badge(DIAL_R.x + 36, ROW_B - 6, 0.7 * eback(seg(t, TRIP, TRIP + 0.3)), C.vermilion, 'cross');
+    const lock = seg(t, TRIP + 0.2, TRIP + 0.6);
+    padlock(770, ROW_B + 4, 0.62, { open: 1 - lock, color: C.vermilion, alpha: seg(t, TRIP, TRIP + 0.2) });
+    const st = seg(t, TRIP + 0.5, TRIP + 0.8);
+    if (st > 0) rubberStamp(855, ROW_B, 'STOPPED', { color: C.vermilion, s: 1 + 0.7 * (1 - eout(st)), alpha: clamp(st * 2), angle: -0.08, size: 14 });
+    note('The failure latches: only errors from then on, never weaker randomness.', 266, seg(t, TRIP + 0.6, TRIP + 1.0));
+  });
+}
+
+// Beat 3: y = T x over bits, T constant along its diagonals.
+const TN = 32, TM = 9, TC = 10;
+const TL = 300, TT = 136;
+const XR = TT - TC - 9, SRW = TT + TM * TC + 9, YC = TL + TN * TC + 18;
+const RSEED = (() => { const r = rng(4242); return Array.from({ length: TN + TM - 1 }, () => (r() < 0.5 ? 1 : 0)); })();
+const XB = (() => { const r = rng(515); let b = 1; return Array.from({ length: TN }, () => (b = r() < 0.62 ? b : r() < 0.72 ? 1 : 0)); })();
+const Tij = (i, j) => RSEED[TM - 1 - i + j];
+// Two diagonals to light up, one of zeros and one of ones; each ends on its seed bit.
+const DIAGS = [[0.3, 0.95, RSEED.indexOf(0, 9)], [0.85, 1.5, RSEED.indexOf(1, 22)]];
+const YB = Array.from({ length: TM }, (_, i) => { let s = 0; for (let j = 0; j < TN; j++) s ^= Tij(i, j) & XB[j]; return s; });
+function board3(t, a) {
+  const u = t - T.b3;
+  withAlpha(a, () => {
+    // x on top, T below it, the seed under T, y to the right
+    bitGrid(TL, XR, TN, 1, TC, (c) => XB[c], {});
+    bitGrid(TL, TT, TN, TM, TC, (c, r) => Tij(r, c), {});
+    bitGrid(TL, SRW, TN + TM - 1, 1, TC, (c) => RSEED[c], { on: C.indigo });
+    // one diagonal at a time lights up with the seed bit that fills it
+    for (const [d0, d1, k] of DIAGS) {
+      const g = hump(u, d0, d1);
+      if (g <= 0) continue;
+      const i0 = Math.max(0, TM - 1 - k), i1 = Math.min(TM - 1, TN + TM - 2 - k);
+      const cx = (i) => TL + (k - (TM - 1) + i + 0.5) * TC, cy = (i) => TT + (i + 0.5) * TC;
+      ctx.save(); ctx.globalAlpha *= g; ctx.strokeStyle = css(C.gold, 0.6); ctx.lineWidth = TC * 1.25; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(cx(i0), cy(i0)); ctx.lineTo(cx(i1), cy(i1)); ctx.lineTo(TL + (k + 0.5) * TC, SRW + TC / 2); ctx.stroke();
+      ctx.restore();
+    }
+    // the product, row by row
+    const rows = seg(u, 1.45, 3.3) * TM;
+    const cur = Math.floor(rows);
+    if (rows > 0 && rows < TM) {
+      ctx.fillStyle = css(C.teal, 0.28);
+      ctx.fillRect(TL - 2, TT + cur * TC, TN * TC + 4, TC);
+      ctx.fillRect(TL - 2, XR, TN * TC + 4, TC);
+    }
+    bitGrid(YC, TT, 1, TM, TC, (c, r) => (r < cur ? YB[r] : 0), { on: C.teal });
+    lbl('x · n RAW BITS', TL - 14, XR + TC / 2, 'right');
+    text('min-entropy from an offline assessment', TL - 14, XR + TC / 2 + 17, `italic 12.5px ${FONT.serif}`, ink(0.62), 'right');
+    lbl('T · TOEPLITZ, m × n', TL - 14, TT + (TM * TC) / 2, 'right');
+    lbl('SEED', TL - 14, SRW + TC / 2, 'right');
+    lbl('y · m UNIFORM BITS', YC + TC + 14, TT + (TM * TC) / 2, 'left', C.teal);
+    lbl('n + m − 1 BITS, MAY BE PUBLIC', TL + (TN + TM - 1) * TC + 12, SRW + TC / 2, 'left');
+    text('y = T x', 848, XR + 4, `italic 26px ${FONT.serif}`, C.ink, 'center');
+    note('By the Leftover Hash Lemma, y is close to uniform if x has enough min-entropy.', 268, seg(u, 1.2, 1.6));
+  });
+}
+
+// Beat 4: two identical copies, one set of material per direction.
+const CP = { yA: 148, yB: 206, w: 24, col: 8.6 };
+const REGIONS = [[250, 310, 'HASH KEYS', 21], [316, 470, 'ONE MASK PER FRAME', 22], [476, 870, 'PAD BYTES', 23]];
+function board4(t, a) {
+  const u = t - T.b4;
+  withAlpha(a, () => {
+    const tints = [css(mix(C.tape, C.gold, 0.45)), css(mix(C.tape, C.sage, 0.4)), C.tape];
+    REGIONS.forEach(([x0, x1, name, seed], i) => {
+      for (const y of [CP.yA, CP.yB]) { shadowOn(1.5, 2, 0.14); ctx.fillStyle = tints[i]; ctx.fillRect(x0, y - CP.w / 2, x1 - x0, CP.w); shadowOff(); hTape(x0, x1, y, CP.w, { seed, col: CP.col, tint: tints[i] }); }
+      lbl(name, (x0 + x1) / 2, CP.yA - 26);
+    });
+    lbl("ALICE'S COPY", 60, CP.yA, 'left');
+    lbl("V1'S COPY", 60, CP.yB, 'left');
+    // compare column by column
+    const sw = seg(u, 0.4, 2.4), sx = lerp(250, 870, sw);
+    for (let x = 268; x < sx && x < 870; x += 34) text('=', x, (CP.yA + CP.yB) / 2, `16px ${FONT.serif}`, ink(0.55), 'center');
+    if (sw > 0 && sw < 1) fillRR(sx - 5, CP.yA - CP.w / 2 - 4, 10, CP.yB - CP.yA + CP.w + 8, 3, 'rgba(201,150,58,0.5)');
+    badge(898, (CP.yA + CP.yB) / 2, 0.8 * eback(seg(u, 2.4, 2.7)), C.green, 'check');
+    note('Each direction, Alice to V1 and V1 to Alice, has its own keys, masks and pad.', 252, seg(u, 0.6, 1.0));
+  });
+}
+
+// Beat 5: the cursor is synced before the bytes it covers are used. The
+// span it covers that is not yet used is tinted; a crash burns that span.
+const CU = { x0: 90, x1: 890, y: 174, w: 28, col: 9.2 };
+function board5(t, a) {
+  const u = t - T.b5;
+  const hop1 = eio(seg(u, 0.75, 1.05)), hop2 = eio(seg(u, 3.0, 3.3));
+  const flagX = 300 + 100 * hop1 + 100 * hop2, CR = 352;
+  const crashed = u >= 1.85, restarted = u >= 3.35;
+  let head = lerp(262, 290, eout(seg(u, 0.35, 0.75))) + (CR - 290) * eio(seg(u, 1.05, 1.75));
+  if (restarted) head = 400 + 50 * eout(seg(u, 3.35, 4.6));
+  const burn = seg(u, 2.55, 2.95), top = CU.y - CU.w / 2;
+  withAlpha(a, () => {
+    const blank = [[CU.x0, restarted ? head : Math.min(head, CR)]];
+    if (burn > 0) blank.push([CR, lerp(CR, 400, burn)]);
+    shadowOn(1.5, 2, 0.14); ctx.fillStyle = C.tape; ctx.fillRect(CU.x0, top, CU.x1 - CU.x0, CU.w); shadowOff();
+    hTape(CU.x0, CU.x1, CU.y, CU.w, { seed: 31, col: CU.col, blank });
+    // covered by the saved cursor, not used yet
+    const r0 = crashed && !restarted ? lerp(CR, 400, burn) : head;
+    if (flagX > r0) { ctx.fillStyle = css(C.gold, 0.3); ctx.fillRect(r0, top, flagX - r0, CU.w); }
+    if (burn > 0) {
+      ctx.save(); ctx.beginPath(); ctx.rect(CR, top, 400 - CR, CU.w); ctx.clip();
+      ctx.strokeStyle = css(C.vermilion, 0.55); ctx.lineWidth = 1.2;
+      for (let x = CR - 30; x < 410; x += 6) { ctx.beginPath(); ctx.moveTo(x, top + CU.w); ctx.lineTo(x + CU.w, top); ctx.stroke(); }
+      ctx.restore();
+      ctx.fillStyle = css(C.vermilion, 0.35 * (1 - burn)); ctx.fillRect(lerp(CR, 400, burn), top, 400 - lerp(CR, 400, burn), CU.w);
+    }
+    lbl('PAD ON DISK', CU.x0, top - 30, 'left');
+    cursorFlag(flagX, top, hump(u, 0.75, 1.5) + hump(u, 3.0, 3.75));
+    chip(flagX + 74, top - 37, 'synced', 'to disk', C.green, hump(u, 0.8, 1.9));
+    chip(flagX + 74, top - 37, 'synced', 'to disk', C.green, u > 3.0 ? hump(u, 3.05, 4.2) : 0);
+    // the next byte to use
+    const hv = crashed && !restarted ? 0 : 1;
+    withAlpha(hv, () => {
+      ctx.beginPath(); ctx.moveTo(head, top + CU.w + 3); ctx.lineTo(head - 6, top + CU.w + 13); ctx.lineTo(head + 6, top + CU.w + 13); ctx.closePath(); ctx.fillStyle = C.ink; ctx.fill();
+    });
+    lbl('NEXT BYTE', head, CU.y + 40, 'center', ink(0.7), hv);
+    lbl('USED: ZEROED', CU.x0 + 10, CU.y + 40, 'left');
+    bolt(CR, top - 20, 0.9, hump(u, 1.8, 2.8));
+    lbl('CRASH', CR - 18, top - 30, 'right', C.vermilion, hump(u, 1.85, 2.6));
+    lbl('RESTART', CR - 18, top - 30, 'right', ink(0.7), hump(u, 2.5, 3.2));
+    lbl('SKIPPED AND BURNED', (CR + 400) / 2, top - 30, 'center', C.vermilion, seg(u, 3.3, 3.6));
+    note('Used bytes are overwritten with zeros. When a pad runs out, sending stops.', 254, seg(u, 0.5, 0.9));
+  });
+}
+
+// Beat 6: what it costs.
+function board6(t, a) {
+  const u = t - T.b6;
+  withAlpha(a, () => {
+    const ry = 176, R = 34, ty = ry + 21;
+    // one tick a second runs off the reel into the meter
+    const k = Math.floor(u), phi = k + eio(clamp((u - k) / 0.35)), step = 66;
+    hTape(108, 384, ty, 20, { seed: 51, col: 7.4, shift: phi * step });
+    for (let j = Math.ceil(phi); j < phi + 5; j++) { const x = 384 - (j - phi) * step; if (x > 128 && x < 384) line(x, ty - 14, x, ty + 14, ink(0.6), 1.2); }
+    spool(108, ry, R, { turn: -phi * 1.9, fill: 0.8 - phi * 0.03 });
+    shadowOn(2, 3, 0.16); fillRR(384, ty - 30, 118, 60, 4, C.navy); shadowOff();
+    fillRR(392, ty - 14, 102, 30, 3, C.card, ink(0.6), 0.8);
+    const bytes = (Math.floor(phi + 1e-6) + 1) * 1590;
+    text(bytes.toLocaleString('en-US'), 486, ty + 1.5, `600 17px ${FONT.mono}`, C.ink, 'right');
+    text('BYTES SPENT', 443, ty - 22, `700 10.5px ${FONT.sans}`, 'rgba(251,246,234,0.9)', 'center', 'middle', 1);
+    lbl('ONE TICK = ONE IDLE ROUND', 244, ty + 34);
+    // the figures
+    chip(560, 132, 'one idle round, four validators', '≈ 1,590 bytes', C.ink, seg(u, 0.3, 0.6));
+    chip(560, 178, 'at one round a second, for a day', '≈ 140 MB', C.vermilion, seg(u, 0.9, 1.2));
+    chip(560, 224, 'a payment, on top of its rounds', '≈ 1,100 bytes', C.ink, seg(u, 1.5, 1.8));
+    note('Rounds run whether or not anyone has anything to say.', 268, seg(u, 1.6, 2.0));
+  });
+}
+
+function scene(t) {
+  stage(t);
+  if (t < T.b3) board12(t);
+  else if (t < T.b4) board3(t, win(t, T.b3, T.b4, 0.3));
+  else if (t < T.b5) board4(t, win(t, T.b4, T.b5, 0.3));
+  else if (t < T.b6) board5(t, win(t, T.b5, T.b6, 0.3));
+  else board6(t, seg(t, T.b6, T.b6 + 0.3) * (1 - seg(t, LOOP - 0.45, LOOP)));
+}
+
+runPlate({ plate: 4, title: 'Making pads', captions: CAPTIONS, dur: T.dur, reset: RESET, scene });
+</script>
+</body>
+</html>

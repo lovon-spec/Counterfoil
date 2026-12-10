@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Survey · Sheet III · Ground that gave way</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 540px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>window.PLATE = { H: 540, FPS: 30 };</script>
+<script src="../engine.js"></script>
+<script src="kit.js"></script>
+<script src="world.js"></script>
+<script>
+'use strict';
+// Sheet III. Bets have been lost before. West of the town lie the old
+// workings, with a stone for each lock that died there; then east again to
+// the newer ground, where two post-quantum candidates fell in 2022.
+
+const T = { b2: 6.0, b3: 12.4, b4: 19.2, b5: 27.4, b6: 34.6, dur: 41.0 };
+const CAPTIONS = [
+  [0, 'Bets have been lost before. West of the town lie the old workings.'],
+  [T.b2, 'Some locks were simply outgrown. In 1998 a purpose-built machine tried DES keys until one fitted: 56 hours.'],
+  [T.b3, 'More fell to better mathematics. MD5 in 2004, SHA-1 in 2017: two different files with the same fingerprint.'],
+  [T.b4, 'In 2022 two candidates for the new post-quantum standards fell to ordinary computers: one in a weekend, one in about an hour.'],
+  [T.b5, 'In July 2026 a third was withdrawn. The attack on it had been found by an AI model, in about sixty hours of work.'],
+  [T.b6, 'None of these puzzles had changed. Someone, or something, saw a shortcut. There was rarely any warning.'],
+];
+
+const YARD = { x: -350, y: -14, z: 1.2 }, PIT = { x: 996, y: -8, z: 1.25 };
+const KEYS = [
+  { t: 0, x: 240, y: 62, z: 0.6 },
+  { t: 3.0, ...YARD, from: 0.5 },
+  { t: T.b4 + 2.6, ...PIT, from: T.b4 - 0.5 },
+  { t: T.b5 + 2.0, x: 800, y: -8, z: 1.25, from: T.b5 - 0.2 },
+  { t: T.b6 + 2.6, x: 560, y: 62, z: 0.5, from: T.b6 - 0.2 },
+  { t: T.dur, x: 590, y: 62, z: 0.5 },
+];
+// the dead of the old workings: [x, name, years, epitaph, when its epitaph is read]
+const STONES = [
+  [-580, 'DES', '1977 – 1998', ['every key tried', 'in 56 hours'], T.b2 + 0.8],
+  [-445, 'RC4', '1987 – 2015', ['its output was', 'not random enough'], T.b3 + 3.4],
+  [-310, 'MD5', '1992 – 2004', ['two files,', 'one fingerprint'], T.b3 + 0.8],
+  [-175, 'SHA-1', '1995 – 2017', ['the same flaw,', 'thirteen years on'], T.b3 + 2.0],
+];
+const STUBS = STONES.map(([x, name], i) => ({ id: 'old' + i, name, block: 'old', x: x + 4, job: i === 0 || i === 1 ? 'cipher' : 'hash', dead: true }));
+
+function bareTree(x, y, s) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.strokeStyle = '#5E4A36'; ctx.lineCap = 'round';
+  const twig = (x0, y0, a, l, w, d) => {
+    const x1 = x0 + Math.cos(a) * l, y1 = y0 + Math.sin(a) * l;
+    ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    if (d > 0) { twig(x1, y1, a - 0.5, l * 0.68, w * 0.62, d - 1); twig(x1, y1, a + 0.42, l * 0.72, w * 0.62, d - 1); }
+  };
+  twig(0, 0, -Math.PI / 2 - 0.06, 34, 5, 4);
+  ctx.restore();
+}
+function crow(x, y, s, nod) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.fillStyle = '#23272F';
+  ctx.beginPath(); ctx.ellipse(0, -6, 8, 5, -0.25, 0, TAU); ctx.fill();
+  ctx.save(); ctx.translate(6, -10); ctx.rotate(nod); circle(0, 0, 3.6, '#23272F'); ctx.beginPath(); ctx.moveTo(3, -1); ctx.lineTo(8, 0.5); ctx.lineTo(3, 1.6); ctx.closePath(); ctx.fill(); ctx.restore();
+  ctx.beginPath(); ctx.moveTo(-7, -6); ctx.lineTo(-15, -3); ctx.lineTo(-7, -3); ctx.closePath(); ctx.fill();
+  line(-1, -2, -1, 0, '#23272F', 1); line(2, -2, 2, 0, '#23272F', 1);
+  ctx.restore();
+}
+
+function scene(t) {
+  const st = worldState();
+  const atYard = seg(t, 1.6, 3.0) * (1 - seg(t, T.b4 - 0.4, T.b4 + 1.0)), atPit = seg(t, T.b4 + 1.4, T.b4 + 2.6) * (1 - seg(t, T.b6 - 0.2, T.b6 + 1.0));
+  const back = seg(t, T.b6 + 0.6, T.b6 + 2.4), hawk = seg(t, T.b5 + 0.9, T.b5 + 1.6) * (1 - seg(t, T.b6 - 0.2, T.b6 + 0.6));
+  st.extras = () => {
+    // what is left underground, and the stones above it
+    for (const s of STUBS) drawPier(s, st);
+    bareTree(-655, 0, 1.5);
+    ctx.strokeStyle = ink(0.3); ctx.lineWidth = px(1); ctx.beginPath();   // a low wall behind the yard
+    for (let x = -690; x < -80; x += 22) { ctx.moveTo(x, -10); ctx.lineTo(x + 22, -10); ctx.moveTo(x + 11, -10); ctx.lineTo(x + 11, 0); }
+    ctx.stroke();
+    STONES.forEach(([x, name, year, note, at], i) => {
+      const up = seg(t, 2.2 + i * 0.45, 2.9 + i * 0.45);
+      const read = seg(t, at, at + 0.5), others = STONES.some((s) => t > s[4] && t < s[4] + 5.2 && s !== STONES[i]) && !(t > at && t < at + 5.2);
+      headstone(x, 0, 78, 104, { name, year, note: read > 0.5 ? note : [], k: up, lean: (i % 2 ? 1 : -1) * 0.025, alpha: (others && t < T.b4 ? 0.55 : 1) * (1 - 0.5 * back) });
+    });
+    crow(-175 + 14, -104, 1.1, 0.25 * Math.sin(t * 1.7) * (Math.sin(t * 0.6) > 0 ? 1 : 0));
+    // the two that fell on the newer ground
+    const k1 = seg(t, T.b4 + 2.5, T.b4 + 3.1), k2 = seg(t, T.b4 + 3.6, T.b4 + 4.2);
+    headstone(1082, 0, 78, 100, { name: 'RAINBOW', year: 'broken 2022', note: t > T.b4 + 3.0 ? ['a weekend,', 'one laptop'] : [], k: k1, lean: 0.025, alpha: 1 - back });
+    headstone(908, 0, 78, 100, { name: 'SIKE', year: 'broken 2022', note: t > T.b4 + 4.1 ? ['about an hour,', 'one processor core'] : [], k: k2, lean: -0.02, alpha: 1 - back });
+  };
+  // close up, the rest of the town steps back
+  if (atPit > 0) {
+    focusApps(st, ['pit'], 0.8 * atPit); focusBlocks(st, hawk > 0.5 ? ['misc', 'latt'] : ['misc'], 0.7 * atPit);
+    st.scheme.sike = { hi: 0.8 * atPit * (1 - hawk) }; st.scheme.rainbow = { hi: 0.8 * atPit * (1 - hawk) }; st.scheme.hawk = { hi: hawk };
+  }
+  st.appLabels = 1 - atYard;
+  st.app.site = { ...(st.app.site || {}), show: 1 - seg(t, T.b4, T.b4 + 0.8) * (1 - seg(t, T.b6, T.b6 + 0.8)) };   // the scaffolding would hide a stone
+  drawWorld(camAt(t, KEYS), st, t);
+  // a label for the old workings, in the sky over them
+  const ya = atYard * (1 - seg(t, T.b2 - 0.4, T.b2));
+  withAlpha(ya, () => { text('THE OLD WORKINGS', W / 2 + 2, 118, `600 11px ${FONT.sans}`, ink(0.7), 'center', 'middle', 3); text('locks that no longer hold', W / 2, 136, `italic 14px ${FONT.serif}`, ink(0.66), 'center'); });
+  withAlpha(atPit * seg(t, T.b4 + 2.2, T.b4 + 2.8) * (1 - seg(t, T.b5 - 0.3, T.b5)), () => { text('THE NEWER GROUND, 2022', W / 2 + 2, 118, `600 11px ${FONT.sans}`, ink(0.7), 'center', 'middle', 3); text('candidates for the post-quantum standards', W / 2, 136, `italic 14px ${FONT.serif}`, ink(0.66), 'center'); });
+  // the third: found by a machine
+  const sl = seg(t, T.b5 + 1.4, T.b5 + 2.0) * (1 - seg(t, T.b6 - 0.3, T.b6 + 0.2));
+  if (sl > 0) {
+    slip(258, 100, 330, [['JULY 2026', 'head'], ['HAWK is withdrawn from the contest', 'quote'], ['the attack was found by Claude Mythos Preview, an AI model;', 'note'], ['it is specific to HAWK, which nothing in use relied on', 'note']], { k: sl, angle: -0.02 });
+    claimStamp(376, 196, 'published', { k: seg(t, T.b5 + 2.3, T.b5 + 2.7) * (1 - seg(t, T.b6 - 0.3, T.b6 + 0.2)), angle: -0.1 });
+  }
+}
+
+runSheet({
+  sheet: 3, title: 'Ground that gave way', captions: CAPTIONS, dur: T.dur, mood: 'elegy', scene,
+  cues: [...STONES.map((_, i) => [2.3 + i * 0.45, 'thud']), [T.b4 + 2.6, 'thud'], [T.b4 + 3.7, 'thud'], [T.b5 + 1.5, 'thud'], [T.b5 + 2.4, 'stamp'], [T.b6 + 0.4, 'fall']],
+});
+</script>
+</body>
+</html>

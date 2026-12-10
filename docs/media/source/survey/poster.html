@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Survey · The whole map</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 1800px; height: 1200px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>window.PLATE = { W: 1800, H: 1200, FPS: 1 };</script>
+<script src="../engine.js"></script>
+<script src="kit.js"></script>
+<script src="world.js"></script>
+<script>
+'use strict';
+// The whole survey on one sheet, for reading at leisure: the cross-section with
+// every label, our reading of each kind of ground, what each everyday thing
+// stands on, and the record of autumn 2026. One still frame, 3600 x 2400.
+
+const TIER = { proved: '#2D7A55', firm: '#2C6B66', watched: '#C99A3B', unsettled: '#C9822E', cloud: '#C24A2C', fallen: '#8E8A80' };
+const Z = 0.86, CAM = { x: 955, y: (277 - 440) / Z, z: Z };
+const sx = (x) => W / 2 + (x - CAM.x) * Z;
+
+// our reading, one card under each kind of ground: [from, to (world x), tier, verdict, lines]
+const READING = [
+  [0, 200, 'unsettled', 'HOLDING', ['RSA at 3072 bits or more.', 'RSA-1024: within reach of', 'a data centre. A quantum', 'computer ends all of it.']],
+  [200, 500, 'cloud', 'UNDER A CLOUD', ['The 256-bit curves (P-256, Curve25519,', 'secp256k1): reported weakened, being', 'retired. P-384 and P-521 still approved.', 'A quantum computer ends every curve.']],
+  [500, 760, 'watched', 'INTACT, AND WATCHED', ['ML-KEM and ML-DSA stand at real', 'sizes. First attacks on paper in', '2026; HAWK, a cousin, was broken.', 'Also: FN-DSA, NTRU, FrodoKEM.']],
+  [760, 940, 'unsettled', 'UNSETTLED', ['HQC: not yet a', 'standard. McEliece:', 'set aside for new', 'designs by BSI, 2026.']],
+  [940, 1050, 'fallen', 'FELL', ['SIKE,', 'Rainbow:', '2022. Others', 'unproven.']],
+  [1050, 1520, 'firm', 'FIRMEST OF THE BETS', ['SHA-2, SHA-3, AES-256, ChaCha20: decades of attacks have', 'shaved margins and broken nothing in current use. Signatures', 'built only from hashes (SLH-DSA, XMSS) inherit that.', 'Fallen relatives: MD5, SHA-1, DES, RC4.']],
+  [1630, 1910, 'proved', 'PROVED: NOT A BET', ['One-time pad, Wegman–Carter seals,', 'Shamir sharing. Secure against any', 'computer and any mathematics. The', 'cost: pads, delivered in advance.']],
+];
+// what each everyday thing stands on: 2 = stands on it, 1 = partly or for some users
+const COLS = [['FACTORING', 'fact'], ['CURVES', 'curve'], ['LATTICES', 'latt'], ['HASHES', 'hash'], ['CIPHERS', 'ciph'], ['PROVEN', 'proof']];
+const ROWS = [
+  ['Websites (https)', 'keys: curve + lattice; certificates: RSA or curve', [1, 2, 1, 2, 2, 0]],
+  ['Messengers', 'Signal, iMessage add a lattice; WhatsApp: curves', [0, 2, 1, 2, 2, 0]],
+  ['Private mail (PGP)', 'older keys RSA, newer ones curves', [1, 2, 0, 2, 2, 0]],
+  ['Software updates', 'signatures: mostly RSA', [2, 1, 0, 2, 0, 0]],
+  ['Passports, card chips', 'issuer’s signature; payments use shared keys', [2, 1, 0, 1, 2, 0]],
+  ['Disks, passwords, SIM cards', 'no public-key lock at all', [0, 0, 0, 2, 2, 0]],
+  ['Bitcoin', 'signatures: curve; mining, addresses: SHA-256', [0, 2, 0, 2, 0, 0]],
+  ['Ethereum', 'signatures: curves; the rest: Keccak', [0, 2, 0, 2, 0, 0]],
+  ['Counterfoil', 'pads, seals and shares only', [0, 0, 0, 0, 0, 2]],
+];
+const RECORD = [
+  ['28 JUL', 'An AI model breaks HAWK, a post-quantum candidate', 'published'],
+  ['SEPT', 'Two factoring records (862 and 896 bits), engineered by AI agents', 'published'],
+  ['OCT', 'Machine-written refutations of the Exponential Time Hypothesis', 'paper'],
+  ['15–29 NOV', 'Rumours: curves broken, fast factoring, P = NP', 'unverified'],
+  ['30 NOV', 'Anthropic: a quantum attack on lattices, at “galactic” cost', 'paper'],
+  ['2 DEC', 'US government: labs disclosed discoveries about cryptography in use', 'official'],
+  ['5 DEC', 'Anthropic and OpenAI: weaknesses “in the underlying mathematics”', 'confirmed'],
+  ['7 DEC', 'Press: the weakness is in elliptic-curve cryptography', 'reported'],
+  ['15 MAR 2027', 'Chrome stops trusting certificate-authority keys on P-256', 'official'],
+];
+
+function card(x, y, w, h, color) {
+  shadowOn(2, 3, 0.14); fillRR(x, y, w, h, 3, C.card); shadowOff();
+  fillRR(x, y, w, h, 3, null, ink(0.55), 1);
+  if (color) fillRR(x, y, 6, h, 2, color);
+}
+function draw() {
+  ctx = cv.getContext('2d'); ctx.setTransform(SS, 0, 0, SS, 0, 0);
+  ctx.globalAlpha = 1; ctx.fillStyle = C.paper; ctx.fillRect(0, 0, W, H);
+
+  // the survey, as autumn 2026 left it
+  const st = worldState();
+  st.block.curve = { crack: 0.78 }; st.block.latt = { crack: 0.62 }; st.block.code = { crack: 0.5 };
+  for (const id of ['ecdh', 'ecdsa', 'mceliece']) st.scheme[id] = { watch: 1 };
+  for (const a of APPS) st.app[a.id] = { sub: 1 };
+  st.reveal = { house: 1 }; st.rows = 1; st.rowGap = 31;
+  ctx.save(); ctx.beginPath(); ctx.rect(15, 150, W - 30, 620); ctx.clip();
+  drawWorld(CAM, st, 3);
+  ctx.restore();
+
+  frameLines();
+  text('WHAT THE LOCKS STAND ON', W / 2 + 8, 70, `400 46px ${FONT.didot}`, C.ink, 'center', 'middle', 16);
+  text('a survey of cryptography as it stood on 9 December 2026', W / 2, 116, `italic 21px ${FONT.serif}`, ink(0.72), 'center');
+  line(W / 2 - 190, 142, W / 2 - 14, 142, ink(0.4), 0.9); line(W / 2 + 14, 142, W / 2 + 190, 142, ink(0.4), 0.9);
+  ctx.save(); ctx.translate(W / 2, 142); ctx.rotate(Math.PI / 4); ctx.fillStyle = C.vermilion; ctx.fillRect(-4, -4, 8, 8); ctx.restore();
+  text('TOP: what you use.  MIDDLE: the locks.  BELOW: the bet each lock stands on.', 40, 176, `600 11px ${FONT.sans}`, ink(0.62), 'left', 'middle', 1.6);
+
+  // our reading of each kind of ground
+  const ry = 786;
+  claimStamp(98, ry - 22, 'reading', { angle: -0.05, size: 12 });
+  for (const [a, b, tier, verdict, lines] of READING) {
+    const x0 = sx(a) + 5, w = (b - a) * Z - 10, h = 28 + lines.length * 15.5;
+    line(sx((a + b) / 2), ry - 34, sx((a + b) / 2), ry, ink(0.35), 0.9);
+    card(x0, ry, w, h, TIER[tier]);
+    text(verdict, x0 + 15, ry + 17, `600 ${w < 110 ? 10.5 : 11.5}px ${FONT.sans}`, C.ink, 'left', 'middle', w < 110 ? 0.8 : 1.4);
+    lines.forEach((l, i) => text(l, x0 + 15, ry + 36 + i * 15.5, `italic ${w < 110 ? 11.5 : 12.5}px ${FONT.serif}`, ink(0.76), 'left'));
+  }
+
+  // what each thing stands on
+  const tx = 40, ty = 898, tw = 880, rh = 20.5, c0 = 500, cw = 63;
+  card(tx, ty, tw, 40 + ROWS.length * rh + 6);
+  text('WHAT EACH THING STANDS ON', tx + 16, ty + 21, `600 11.5px ${FONT.sans}`, ink(0.74), 'left', 'middle', 1.6);
+  COLS.forEach(([name, id], j) => text(name, tx + c0 + j * cw + cw / 2, ty + 21, `600 9px ${FONT.sans}`, css(shade(BLOCK[id].color, 0.7)), 'center', 'middle', 0.8));
+  ROWS.forEach(([name, note, marks], i) => {
+    const y = ty + 46 + i * rh;
+    if (i % 2 === 0) { ctx.fillStyle = 'rgba(29,39,56,0.035)'; ctx.fillRect(tx + 8, y - rh / 2, tw - 16, rh); }
+    text(name, tx + 16, y, `600 12.5px ${FONT.sans}`, C.ink, 'left');
+    text(note, tx + 16 + 176, y + 0.5, `italic 12px ${FONT.serif}`, ink(0.68), 'left');
+    marks.forEach((m, j) => {
+      const cx = tx + c0 + j * cw + cw / 2, col = BLOCK[COLS[j][1]].color;
+      if (m === 2) circle(cx, y, 6, col, ink(0.5), 0.8); else if (m === 1) { circle(cx, y, 6, C.card, col, 1.6); ctx.beginPath(); ctx.arc(cx, y, 6, Math.PI / 2, Math.PI * 1.5); ctx.closePath(); ctx.fillStyle = col; ctx.fill(); }
+      else circle(cx, y, 1.2, ink(0.25));
+    });
+  });
+  // the key to the marks, beside the heading
+  circle(tx + 262, ty + 21, 4.5, ink(0.6)); text('stands on it', tx + 272, ty + 21.5, `italic 11.5px ${FONT.serif}`, ink(0.66), 'left');
+  circle(tx + 352, ty + 21, 4.5, C.card, ink(0.6), 1.3); ctx.beginPath(); ctx.arc(tx + 352, ty + 21, 4.5, Math.PI / 2, Math.PI * 1.5); ctx.closePath(); ctx.fillStyle = ink(0.6); ctx.fill();
+  text('partly, or for some', tx + 362, ty + 21.5, `italic 11.5px ${FONT.serif}`, ink(0.66), 'left');
+
+  // the record of the autumn
+  const ax = 944, aw = W - 40 - ax;
+  card(ax, ty, aw, 40 + ROWS.length * rh + 6);
+  text('AUTUMN 2026, AS RECORDED', ax + 16, ty + 21, `600 11.5px ${FONT.sans}`, ink(0.74), 'left', 'middle', 1.6);
+  RECORD.forEach(([date, what, kind], i) => {
+    const y = ty + 46 + i * rh, [label, color] = STAMPS[kind];
+    circle(ax + 22, y, 4.6, color);
+    text(date, ax + 36, y, `600 10px ${FONT.sans}`, ink(0.7), 'left', 'middle', 0.9);
+    text(what, ax + 126, y + 0.5, `13px ${FONT.serif}`, C.ink, 'left');
+    const lab = kind === 'confirmed' ? 'CONFIRMED' : kind === 'reported' ? 'REPORTED' : i === RECORD.length - 1 ? 'ANNOUNCED' : label;
+    text(lab, ax + aw - 14, y, `700 8.5px ${FONT.sans}`, color, 'right', 'middle', 1.2);
+  });
+
+  // colophon
+  chequeMark(40, H - 58, 54, 28);
+  text('COUNTERFOIL', 108, H - 51, `400 15px ${FONT.didot}`, C.ink, 'left', 'middle', 4.5);
+  text('an experimental ledger on the proven ground: github.com/lovon-spec/counterfoil', 108, H - 34, `italic 12.5px ${FONT.serif}`, ink(0.7), 'left');
+  runs([['Every claim is sourced at ', `italic 12.5px ${FONT.serif}`, ink(0.66)], ['github.com/lovon-spec/counterfoil/blob/main/docs/survey-sources.md' , `11px ${FONT.mono}`, ink(0.8)], ['  Rumours are marked as rumours; our own judgements as ours.', `italic 12.5px ${FONT.serif}`, ink(0.66)]], W - 40, H - 42, 'right');
+}
+
+// one frame, for render.mjs --times 0
+window.FPS = 1; window.frameCount = 1;
+window.renderAt = draw;
+window.frameData = () => { draw(); return cv.toDataURL('image/png'); };
+window.sheetMeta = { sheet: 9, title: 'The whole map', dur: 1, mood: 'plain', captions: [], cues: [] };
+draw();
+</script>
+</body>
+</html>

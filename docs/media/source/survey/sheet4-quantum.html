@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Survey · Sheet IV · The threat that was planned for</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 540px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>window.PLATE = { H: 540, FPS: 30 };</script>
+<script src="../engine.js"></script>
+<script src="kit.js"></script>
+<script src="world.js"></script>
+<script>
+'use strict';
+// Sheet IV. The threat the upgrade was planned around: a quantum computer
+// running Shor's algorithm. It is lowered over the town and, as a projection
+// that is stamped as one, takes the oldest ground away. Then the projection is
+// wound back, because no such machine exists, and the sheet sets out what does:
+// a falling estimate, a range of odds, new ground, and a calendar.
+
+const T = { b2: 6.4, b3: 13.2, b4: 19.6, b5: 27.1, b6: 34.6, b7: 41.6, b8: 49.1, dur: 56.0 };
+const CAPTIONS = [
+  [0, 'The threat everyone planned for was written down in 1994: a quantum computer running Shor’s algorithm.'],
+  [T.b2, 'It would undo factoring and every elliptic curve outright. Hashes and ciphers would lose some margin, and stand.'],
+  [T.b3, 'No such machine exists. The largest number Shor’s algorithm has honestly factored on real hardware is 15.'],
+  [T.b4, 'But the estimated size of the machine keeps falling: twenty million qubits in 2019, under a million in 2025, under a hundred thousand in 2026.'],
+  [T.b5, 'Surveyed experts put the chance of one within ten years between one in three and one in two. And traffic recorded today can be opened then.'],
+  [T.b6, 'So new locks were standardised in 2024 on ground that Shor’s algorithm does not reach: lattices and hashes, with codes to follow.'],
+  [T.b7, 'Nearly three quarters of the web traffic Cloudflare sees already agrees its keys with two locks at once: a curve and a lattice. Certificates have not moved.'],
+  [T.b8, 'The official dates were 2030 for the first step and 2035 for the last. That was the plan, until this autumn.'],
+];
+
+// VIEW.bets, raised to take in the sky that the machine hangs in.
+const WIDE = { x: 760, y: -18, z: 0.6 };
+const KEYS = [
+  { t: 0.3, ...VIEW.bets },
+  { t: 2.6, ...WIDE },
+  { t: T.b6 + 1.6, x: 925, y: 72, z: 0.8, from: T.b6 - 0.4 },
+  { t: T.b7 + 1.5, x: 809, y: 72, z: 0.8, from: T.b7 - 0.3 },
+  { t: T.b8 + 1.8, ...WIDE, from: T.b8 - 0.3 },
+  { t: T.dur, ...WIDE },
+];
+// The refrigerator, once lowered: its top plate. It hangs in the one gap that
+// the names of the buildings leave over the oldest ground.
+const FR = { x: 414, y: -323, s: 1.15 };
+// [year, qualifier, estimate, qubits, when its step is drawn]
+const EST = [['2019', '', '20,000,000', 2e7], ['2025', 'under', '1,000,000', 1e6], ['2026', 'under', '100,000', 1e5]].map((e, i) => [...e, T.b4 + 1.9 + i * 1.2]);
+// the locks standardised in 2024: [pier, when it is ringed, when the ring goes]
+const NEW = [['mlkem', T.b6 + 1.9, T.b8 + 0.9], ['mldsa', T.b6 + 2.3, T.b7 + 0.1], ['slhdsa', T.b6 + 3.3, T.b7 + 0.1]];
+
+// A paper note: a heading in small capitals over lines in italic, with a bar
+// of colour down its edge. Works in world or in screen units; (x, y) is its
+// top-left corner.
+function note(x, y, head, lines, k, color) {
+  if (k <= 0) return;
+  const hs = fs(10, 9.5), f = `600 ${hs}px ${FONT.sans}`, fi = `italic ${fs(12.5, 12)}px ${FONT.serif}`, sp = px(1.1), lh = fs(14.5, 14);
+  const top = hs * 1.75, w = Math.max(textW(head, f, sp), ...lines.map((l) => textW(l, fi))) + px(22), h = top + lines.length * lh + px(7);
+  ctx.save(); ctx.globalAlpha *= clamp(k); ctx.translate(x, y + (1 - eout(clamp(k))) * px(6));
+  shadowOn(1.5, 2, 0.14); fillRR(0, 0, w, h, px(2), C.card); shadowOff();
+  fillRR(0, 0, w, h, px(2), null, ink(0.5), px(0.8)); fillRR(0, 0, px(4.5), h, px(1), color);
+  text(head, px(12), hs * 0.95 + px(2), f, C.ink, 'left', 'middle', sp);
+  lines.forEach((l, i) => text(l, px(12), top + px(2) + (i + 0.5) * lh, fi, ink(0.76), 'left'));
+  ctx.restore();
+}
+// A small date plate; (x, y) is its centre.
+function yearTag(x, y, s, k) {
+  if (k <= 0) return;
+  const size = fs(10.5, 10), f = `700 ${size}px ${FONT.sans}`, sp = px(0.5), w = textW(s, f, sp) + px(11), h = size * 1.6;
+  ctx.save(); ctx.translate(x, y); ctx.scale(eback(clamp(k)), eback(clamp(k))); ctx.globalAlpha *= clamp(k * 2);
+  fillRR(-w / 2, -h / 2, w, h, px(2), C.card, css(C.gold), px(1.4));
+  text(s, sp / 2, px(0.6), f, css(shade(C.gold, 0.6)), 'center', 'middle', sp);
+  ctx.restore();
+}
+// A sealed letter.
+function letter(x, y, a, alpha) {
+  ctx.save(); ctx.globalAlpha *= alpha; ctx.translate(x, y); ctx.rotate(a);
+  shadowOn(1, 1.5, 0.14); fillRR(-15, -10, 30, 20, 1.5, C.card); shadowOff();
+  fillRR(-15, -10, 30, 20, 1.5, null, ink(0.55), 0.8);
+  ctx.beginPath(); ctx.moveTo(-15, -10); ctx.lineTo(0, 2); ctx.lineTo(15, -10); ctx.strokeStyle = ink(0.45); ctx.lineWidth = 0.8; ctx.stroke();
+  circle(0, 2, 3.4, C.vermilion, ink(0.35), 0.6);
+  ctx.restore();
+}
+// A disc ruled with fine lines: the engraver's half-tone, for "perhaps".
+function ruledDisc(x, y, r, color) {
+  ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip();
+  ctx.fillStyle = css(color, 0.14); ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+  ctx.strokeStyle = css(color, 0.85); ctx.lineWidth = 1.1; ctx.beginPath();
+  for (let u = -2 * r; u <= 2 * r; u += 3.6) { ctx.moveTo(x + u - r, y + r); ctx.lineTo(x + u + r, y - r); }
+  ctx.stroke(); ctx.restore();
+}
+// A leaf of a tear-off calendar, pinned at (x, y) and free to swing from the
+// pin; lift in [0, 1] turns up its lower corner.
+function leaf(x, y, year, what, k, tilt, lift) {
+  if (k <= 0) return;
+  const w = 124, h = 84, c = 22 * lift;
+  ctx.save(); ctx.translate(x, y - (1 - eout(clamp(k))) * 10); ctx.rotate(tilt); ctx.translate(0, -6.5); ctx.globalAlpha *= clamp(k * 1.6);
+  ctx.beginPath(); ctx.moveTo(-w / 2, 0); ctx.lineTo(w / 2, 0); ctx.lineTo(w / 2, h - c); ctx.lineTo(w / 2 - c, h); ctx.lineTo(-w / 2, h); ctx.closePath();
+  shadowOn(2, 3, 0.18); ctx.fillStyle = C.card; ctx.fill(); shadowOff();
+  ctx.strokeStyle = ink(0.5); ctx.lineWidth = 0.9; ctx.stroke();
+  ctx.fillStyle = C.navy; ctx.fillRect(-w / 2, 0, w, 13);   // the binding it will be torn from
+  line(-w / 2 + 4, 17, w / 2 - 4, 17, ink(0.3), 0.7, [2, 2.5]);
+  text(year, 0, 44, `34px ${FONT.didot}`, C.ink, 'center');
+  text(what, 0, 69, `italic 13.5px ${FONT.serif}`, ink(0.78), 'center');
+  if (c > 0.5) {
+    ctx.beginPath(); ctx.moveTo(w / 2 - c, h); ctx.lineTo(w / 2, h - c); ctx.lineTo(w / 2 - c, h - c); ctx.closePath();
+    ctx.fillStyle = css(shade(C.card, 0.9)); ctx.fill(); ctx.strokeStyle = ink(0.5); ctx.lineWidth = 0.9; ctx.lineJoin = 'round'; ctx.stroke();
+  }
+  circle(0, 6.5, 3.2, C.vermilion, ink(0.5), 0.6); circle(-0.8, 5.7, 1, 'rgba(255,255,255,0.6)');
+  ctx.restore();
+}
+
+// Beat 4: what has been built, as a band along the bottom of a logarithmic
+// scale, and three published estimates stepping down towards it.
+function chartCard(t) {
+  panel(322, 104, 600, 304, 'QUBITS NEEDED FOR RSA-2048, PUBLISHED ESTIMATES', win(t, T.b4 + 0.15, T.b5 - 0.05, 0.45), () => {
+    const x0 = 44, x1 = 574, yb = 264, Y = (v) => yb - (Math.log10(v) - 2) * 34;
+    line(x0, yb, x0, Y(5e7), ink(0.55), 1);
+    for (let d = 2; d <= 7; d++) line(x0 - 4, Y(10 ** d), x0, Y(10 ** d), ink(0.55), 1);
+    text('logarithmic scale: each line is ten times the one below', x0, yb + 22, `italic 11.5px ${FONT.serif}`, ink(0.6), 'left');
+    // what has been built
+    const kb = seg(t, T.b4 + 0.7, T.b4 + 1.4), yt = Y(1e3), bw = (x1 - x0) * eout(kb);
+    if (kb > 0) {
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, yt, bw, yb - yt); ctx.clip();
+      ctx.fillStyle = css(C.brass, 0.3); ctx.fillRect(x0, yt, bw, yb - yt);
+      ctx.strokeStyle = css(shade(C.brass, 0.7), 0.22); ctx.lineWidth = 0.7; ctx.beginPath();
+      for (let u = x0 - 40; u < x1; u += 6) { ctx.moveTo(u, yb); ctx.lineTo(u + 34, yt); }
+      ctx.stroke(); ctx.restore();
+      line(x0, yt, x0 + bw, yt, css(shade(C.brass, 0.7)), 1.2);
+      withAlpha(seg(kb, 0.5, 1), () => text('machines built so far: about 100 to 1,000 working qubits', (x0 + x1) / 2, (yt + yb) / 2 + 0.5, `italic 13.5px ${FONT.serif}`, C.ink, 'center'));
+    }
+    line(x0, yb, x1, yb, ink(0.55), 1);
+    // what is estimated: each step drops from the last, then runs on
+    EST.forEach(([year, less, num, v, at], i) => {
+      const s = seg(t, at, at + 0.7); if (s <= 0) return;
+      const xa = x0 + 26 + i * 166, y = Y(v), y0 = i ? Y(EST[i - 1][3]) : y, yd = lerp(y0, y, eio(seg(s, 0, 0.45))), xb = lerp(xa, xa + 166, eout(seg(s, i ? 0.45 : 0, 1)));
+      // the distance still to go, ruled with a faint line for every factor of ten
+      ctx.fillStyle = css(C.indigo, 0.07); ctx.fillRect(xa, yd, xb - xa, yt - yd);
+      for (let d = 4; d <= 7; d++) if (Y(10 ** d) > yd + 2 && xb > xa) line(xa, Y(10 ** d), xb, Y(10 ** d), ink(0.2), 0.7, [1.5, 4]);
+      if (less) for (let u = xa + 7; u < xb - 1; u += 7) line(u, y + 3, u - 4, y + 9, css(C.indigo, 0.45), 0.8);   // "under": ruled on the low side
+      ctx.strokeStyle = C.indigo; ctx.lineWidth = 2.6; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(xa, y0); ctx.lineTo(xa, yd); ctx.lineTo(xb, yd); ctx.stroke();
+      withAlpha(seg(s, 0.5, 1), () => {
+        const fl = `italic 13.5px ${FONT.serif}`, lw = less ? textW(less + ' ', fl) : 0;
+        text(year, xa + 10, y - 33, `600 10.5px ${FONT.sans}`, ink(0.66), 'left', 'middle', 1.4);
+        if (less) text(less, xa + 9, y - 10, fl, ink(0.74), 'left', 'alphabetic');
+        text(num, xa + 9 + lw, y - 10, `20px ${FONT.didot}`, C.ink, 'left', 'alphabetic');
+      });
+    });
+    // and what kind of claim they are
+    text('estimates on paper,', 486, 92, `italic 12.5px ${FONT.serif}`, ink(0.74), 'center');
+    text('for hardware nobody has built', 486, 107, `italic 12.5px ${FONT.serif}`, ink(0.74), 'center');
+    claimStamp(486, 66, 'paper', { k: seg(t, T.b4 + 5.7, T.b4 + 6.1), angle: -0.05, size: 11 });
+  });
+}
+// Beat 5, left: the odds. Ten discs, three filled and two more in doubt. The
+// card moves over when the second one arrives.
+function oddsCard(t) {
+  panel(lerp(474, 322, eio(seg(t, T.b5 + 3.0, T.b5 + 3.7))), 144, 296, 222, '', win(t, T.b5 + 0.2, T.b6 - 0.15, 0.45), () => {
+    fridge(44, 30, 0.4, { glow: 0.5, cable: 16 });
+    text('28–49%', 86, 54, `44px ${FONT.didot}`, C.ink, 'left');
+    text('within ten years', 88, 92, `italic 17px ${FONT.serif}`, ink(0.82), 'left');
+    for (let i = 0; i < 10; i++) {
+      const x = 31 + i * 26, y = 140, k = eback(seg(t, T.b5 + 1.0 + i * 0.12, T.b5 + 1.35 + i * 0.12));
+      circle(x, y, 10, C.paper, ink(0.42), 1);
+      if (i < 3) circle(x, y, 10 * k, C.indigo, ink(0.5), 0.8); else if (i < 5 && k > 0) withAlpha(clamp(k), () => { ruledDisc(x, y, 10, C.indigo); circle(x, y, 10, null, css(C.indigo, 0.8), 1); });
+    }
+    text('survey of 26 experts, March 2026', 22, 188, `italic 12.5px ${FONT.serif}`, ink(0.64), 'left');
+  });
+}
+// Beat 5, right: sealed letters go into an archive box whose tag says when.
+function recordCard(t) {
+  panel(634, 144, 288, 222, 'RECORD NOW, OPEN LATER', win(t, T.b5 + 3.5, T.b6 - 0.15, 0.45), () => {
+    const bx = 104, by = 200, kraft = mix(C.tapeEdge, C.card, 0.25);
+    ctx.beginPath(); ctx.moveTo(bx - 50, by - 64); ctx.lineTo(bx - 42, by - 76); ctx.lineTo(bx + 42, by - 76); ctx.lineTo(bx + 50, by - 64); ctx.closePath();
+    ctx.fillStyle = css(shade(kraft, 0.5)); ctx.fill(); ctx.strokeStyle = ink(0.55); ctx.lineWidth = 0.9; ctx.stroke();
+    for (let i = 0; i < 3; i++) {   // the letters fall in, one after another
+      const u = ((((t - T.b5) / 1.8 + i / 3) % 1) + 1) % 1;
+      letter(bx + (i - 1) * 9 + 5 * Math.sin(u * 5 + i), lerp(44, by - 38, 0.4 * u + 0.6 * u * u), 0.35 * Math.sin(u * 4 + i * 2.1), seg(u, 0, 0.12));
+    }
+    shadowOn(2, 3, 0.16); ctx.fillStyle = css(kraft); ctx.fillRect(bx - 50, by - 64, 100, 64); shadowOff();
+    ctx.strokeStyle = ink(0.55); ctx.lineWidth = 0.9; ctx.strokeRect(bx - 50, by - 64, 100, 64);
+    line(bx - 50, by - 50, bx + 50, by - 50, ink(0.28), 0.8); fillRR(bx - 10, by - 60, 20, 5.5, 2.75, css(shade(kraft, 0.5)), ink(0.5), 0.7);
+    fillRR(bx - 22, by - 40, 44, 20, 1.5, C.card, ink(0.5), 0.8);
+    for (const u of [-33, -27]) line(bx - 15, by + u, bx + 15, by + u, ink(0.3), 0.8);
+    // the tag on its string
+    ctx.save(); ctx.translate(bx + 50, by - 52); ctx.rotate(0.07 * Math.sin(t * 1.7));
+    line(0, 0, 28, 14, ink(0.55), 0.9);
+    ctx.translate(28, 14); ctx.rotate(-0.1);
+    shadowOn(1.5, 2, 0.16); fillRR(-8, -10, 82, 50, 3, C.card); shadowOff(); fillRR(-8, -10, 82, 50, 3, null, ink(0.55), 0.9);
+    circle(0, 0, 2.6, C.paper, ink(0.5), 0.8);
+    text('OPEN', 37, 2, `600 9px ${FONT.sans}`, ink(0.62), 'center', 'middle', 1.8);
+    text('203?', 36, 23, `25px ${FONT.didot}`, C.ink, 'center');
+    ctx.restore();
+  });
+}
+// Beat 7: how far the two-lock key agreement has spread, and the certificates that have not.
+function trafficCard(t) {
+  panel(470, 100, 468, 238, '', win(t, T.b7 + 1.9, T.b8 - 0.05, 0.45), () => {
+    const fi = `italic 15px ${FONT.serif}`, fk = `italic 12.5px ${FONT.serif}`, bx = 24, bw = 420, by = 88, bh = 18, f = 0.73 * eio(seg(t, T.b7 + 2.4, T.b7 + 3.4));
+    text('73%', 22, 46, `56px ${FONT.didot}`, C.ink, 'left');
+    text('of human web traffic', 148, 34, fi, ink(0.82), 'left');
+    text('seen by Cloudflare, December 2026', 148, 55, fi, ink(0.82), 'left');
+    // a bar in the colours of the two kinds of ground, one above the other
+    fillRR(bx, by, bw, bh, 1.5, C.paper);
+    ctx.fillStyle = C.indigo; ctx.fillRect(bx, by, bw * f, bh / 2); ctx.fillStyle = C.teal; ctx.fillRect(bx, by + bh / 2, bw * f, bh / 2);
+    fillRR(bx, by, bw, bh, 1.5, null, ink(0.55), 1);
+    for (const q of [0.25, 0.5, 0.75]) line(bx + bw * q, by + bh, bx + bw * q, by + bh + 5, ink(0.55), 1);
+    let x = bx;
+    for (const [s, c] of [['two locks at once:', null], ['a curve', C.indigo], ['a lattice', C.teal]]) {
+      if (c) { fillRR(x, 122, 11, 7, 1, c); x += 16; }
+      text(s, x, 126, fk, ink(0.74), 'left'); x += textW(s, fk) + 12;
+    }
+    withAlpha(seg(t, T.b7 + 4.0, T.b7 + 4.6), () => {
+      line(22, 146, 446, 146, ink(0.22), 0.8);
+      // a certificate that is not there
+      ctx.save(); ctx.setLineDash([3, 3]); fillRR(28, 164, 36, 46, 2, null, ink(0.45), 1); circle(46, 196, 6, null, ink(0.45), 1); ctx.restore();
+      for (const u of [174, 180]) line(35, u, 57, u, ink(0.2), 0.8);
+      text('post-quantum certificates', 84, 177, fi, ink(0.82), 'left');
+      text('issued in November 2026:', 84, 198, fi, ink(0.82), 'left');
+      text('none', 444, 187, `italic 40px ${FONT.didot}`, C.ink, 'right');
+    });
+  });
+}
+
+function scene(t) {
+  const st = worldState(), cam = camAt(t, KEYS);
+  st.deepLabel = 1 - seg(t, 0.2, 1.2);
+  // The projection keeps its own clock: forward through beat 2, then wound
+  // back to nothing as beat 3 opens.
+  const p = t < T.b3 + 0.2 ? t - T.b2 : 3.7 * (1 - seg(t, T.b3 + 0.2, T.b3 + 2.0));
+  fellBlock(st, 'fact', seg(p, 1.7, 2.9)); fellBlock(st, 'curve', seg(p, 1.95, 3.15));
+  ['mail', 'bank', 'updates', 'wallets'].forEach((id, i) => hitApps(st, [id], seg(p, 2.3 + i * 0.15, 3.0 + i * 0.15)));
+  warnApps(st, ['web'], seg(p, 3.1, 3.45)); warnApps(st, ['chat'], seg(p, 3.2, 3.55));
+  // hashes and ciphers are marked, not felled
+  const grover = win(t, T.b2 + 4.0, T.b3 + 0.2, 0.5);
+  if (grover > 0) for (const id of ['hash', 'ciph']) st.block[id] = { ...bS(st, id), hi: grover };
+  // beats 4 and 5: the survey steps back while a card is up
+  const back = win(t, T.b4 - 0.1, T.b6 + 0.2, 0.7);
+  focusApps(st, [], 0.6 * back); focusBlocks(st, [], 0.5 * back); st.appLabels = st.pierLabels = 1 - back;
+  // beat 6: the new ground. Beat 7: the two kinds of ground the web leans on at once.
+  const f6 = win(t, T.b6 - 0.1, T.b7 + 1.2, 0.8), f7 = win(t, T.b7 - 0.2, T.b8 + 1.0, 0.7);
+  focusBlocks(st, ['latt', 'hash', 'code'], 0.75 * f6); focusApps(st, ['site'], 0.6 * f6);
+  focusBlocks(st, ['curve', 'latt'], 0.75 * f7); focusApps(st, ['web', 'chat'], 0.6 * f7);
+  for (const id of ['bank', 'disks']) st.app[id] = { ...aS(st, id), dim: Math.max(aS(st, id).dim || 0, f7) };   // beat 7's frame would cut these two names in half, so they fade right out
+  for (const [id, at, s] of [['latt', 1.5, 1], ['hash', 2.9, 1], ['code', 4.3, 0.55]]) { const k = s * win(t, T.b6 + at, T.b7 + 0.2, 0.5); if (k > 0) st.block[id] = { ...bS(st, id), hi: k }; }
+  for (const [id, a, b] of [...NEW, ['ecdh', T.b7 + 1.4, T.b8 + 0.9]]) { const k = win(t, a, b, 0.4); if (k > 0) st.scheme[id] = { ...sS(st, id), hi: k }; }
+  const k7 = eio(seg(t, T.b7 + 0.8, T.b7 + 2.0)) * (1 - eio(seg(t, T.b8 + 0.1, T.b8 + 1.0)));
+  if (k7 > 0) for (const id of ['web', 'chat']) { lightLinks(st, id, k7, ['ecdh', 'mlkem']); st.app[id] = { ...aS(st, id), hi: k7 }; }
+
+  st.extras = () => {
+    // the machine, lowered on its cables; it burns bright until the projection is
+    // wound back, flares as the ground goes, and is lifted clear of the frame
+    // while the camera is down among the piers
+    const down = eio(seg(t, 0.6, 3.4)), calm = seg(t, T.b3 + 0.4, T.b3 + 2.0), away = eio(seg(t, T.b6 - 0.4, T.b6 + 1.0)) * (1 - eio(seg(t, T.b8 - 0.1, T.b8 + 1.5)));
+    const y = FR.y - 220 * (1 - down) - 70 * away, hy = y + 124 * FR.s, g = ctx.createRadialGradient(FR.x, hy, 4, FR.x, hy, 150);
+    g.addColorStop(0, css(C.indigo, (lerp(0.34, 0.1, calm) + 0.2 * hump(p, 1.5, 2.7)) * seg(down, 0.4, 0.9) * (1 - away))); g.addColorStop(1, css(C.indigo, 0));
+    ctx.fillStyle = g; ctx.fillRect(FR.x - 150, hy - 150, 300, 300);
+    fridge(FR.x, y, FR.s, { glow: lerp(0.7 + 0.28 * Math.sin(t * 4.6), 0.28 + 0.06 * Math.sin(t * 2), calm), sway: 0.012 * Math.sin(t * 1.5) * (1 - 0.8 * down), cable: (y + 780) / FR.s });
+    withAlpha(seg(t, 3.6, 4.2) * (1 - seg(t, T.b4 - 0.3, T.b4 + 0.1)), () => {
+      line(FR.x + 44, FR.y + 13, FR.x + 62, FR.y + 13, ink(0.45), px(0.8));
+      text('SHOR’S ALGORITHM, 1994', FR.x + 68, FR.y + 13, `600 ${fs(10.5, 10)}px ${FONT.sans}`, C.ink, 'left', 'middle', px(1.4));
+    });
+    note(1199, 140, 'GROVER’S ALGORITHM', ['some margin lost;', 'larger keys are enough'], grover, C.gold);
+    // beat 6: a date on each new lock, and a note by the scaffolding
+    for (const [id, a] of NEW) yearTag(SCHEME[id].x, 12.5, SCHEME[id].year, win(t, a, T.b7 + 0.1, 0.4));
+    const hqc = win(t, T.b6 + 4.5, T.b7 + 0.1, 0.5);
+    withAlpha(hqc, () => line(926, -92, 940, -92, ink(0.5), px(0.9)));
+    note(940, -118, 'HQC', ['chosen 2025,', 'not yet a standard'], hqc, BLOCK.code.color);
+  };
+  drawWorld(cam, st, t);
+
+  const [fx, fy] = toScreen(cam, FR.x, FR.y);
+  // beat 2: marked as a projection
+  claimStamp(fx + 94, fy + 38, 'whatif', { k: seg(p, 0.5, 0.9), angle: -0.06, size: 13.5 });
+  withAlpha(seg(p, 0.9, 1.4), () => text('if such a machine is built', fx + 157, fy + 39, `italic 13.5px ${FONT.serif}`, ink(0.74), 'left'));
+  // beat 3: what the machine has done so far
+  panel(fx + 41, fy + 18, 366, 42, '', win(t, T.b3 + 2.3, T.b4 - 0.05, 0.45), () => {
+    text('15 = 3 × 5', 14, 22, `25px ${FONT.didot}`, C.ink, 'left');
+    line(134, 9, 134, 33, ink(0.25), 0.8);
+    text('the largest honest run of Shor’s algorithm', 144, 14, `italic 12px ${FONT.serif}`, ink(0.78), 'left');
+    text('on real hardware (first done in 2001)', 144, 29, `italic 12px ${FONT.serif}`, ink(0.78), 'left');
+  });
+  chartCard(t); oddsCard(t); recordCard(t); trafficCard(t);
+  // beat 8: the calendar, pinned up across from the machine; at the end its leaves begin to lift
+  const tear = eio(seg(t, T.b8 + 4.9, T.dur - 0.3));
+  leaf(570, 100, '2030', 'key exchange', seg(t, T.b8 + 1.6, T.b8 + 2.1), -0.015 - 0.07 * tear + 0.012 * tear * Math.sin(t * 6), tear * (0.85 + 0.15 * Math.sin(t * 7)));
+  leaf(850, 100, '2035', 'everything else', seg(t, T.b8 + 2.5, T.b8 + 3.0), 0.012 + 0.055 * tear + 0.012 * tear * Math.sin(t * 6 + 1), tear * (0.85 + 0.15 * Math.sin(t * 7 + 2)));
+  withAlpha(seg(t, T.b8 + 3.3, T.b8 + 3.9), () => {
+    text('US federal deadlines', 710, 124, `italic 12.5px ${FONT.serif}`, ink(0.76), 'center');
+    text('and NIST’s schedule', 710, 139, `italic 12.5px ${FONT.serif}`, ink(0.76), 'center');
+  });
+  claimStamp(710, 101, 'official', { k: seg(t, T.b8 + 3.9, T.b8 + 4.3), angle: -0.05, size: 10.5 });
+}
+
+runSheet({
+  sheet: 4, title: 'The threat that was planned for', captions: CAPTIONS, dur: T.dur, mood: 'tension', scene,
+  cues: [[1.5, 'rise'], [T.b2 + 0.6, 'stamp'], [T.b2 + 1.7, 'crack'], [T.b3 + 0.9, 'chime'], ...EST.map((e) => [e[4], 'tick']), [T.b4 + 5.8, 'stamp'],
+    [T.b8 + 1.6, 'tick'], [T.b8 + 2.5, 'tick'], [T.b8 + 4.0, 'stamp']],
+});
+</script>
+</body>
+</html>

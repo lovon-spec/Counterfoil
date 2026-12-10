@@ -1,0 +1,263 @@
+1
+00:00:00,000 --> 00:00:05,550
+Almost everything private or valuable online is held shut by a handful of mathematical locks.
+
+2
+00:00:05,600 --> 00:00:10,950
+In November 2026 a rumour went round that an AI had learned to pick them.
+
+3
+00:00:11,000 --> 00:00:16,150
+This is a survey of what the locks stand on, and of what is actually known.
+
+4
+00:00:16,200 --> 00:00:21,550
+A lock lets two people keep a secret, or prove who they are, while everyone else looks on.
+
+5
+00:00:21,600 --> 00:00:27,550
+Most locks are built from a puzzle that is easy to do and hard to undo.
+
+6
+00:00:27,600 --> 00:00:34,150
+Multiplying two primes takes a moment. Finding them again from the answer takes a search.
+
+7
+00:00:34,200 --> 00:00:41,750
+A real key is a number 617 digits long. The best known method would keep the largest computers busy for millions of years.
+
+8
+00:00:41,800 --> 00:00:48,350
+But nobody has ever proved these puzzles are hard. We only know that no one has published a shortcut.
+
+9
+00:00:48,400 --> 00:00:54,350
+So every lock is a bet: that no person, and no machine, will ever find one.
+
+10
+00:00:54,400 --> 00:01:00,350
+This survey maps the bets: what stands on each, and how firm each one looked in December 2026.
+
+11
+00:01:00,400 --> 00:01:06,150
+On the surface are the things you use: websites, messages, bank cards, software updates, coins.
+
+12
+00:01:06,200 --> 00:01:12,350
+Each is held shut by a few standard locks, the same handful the world over.
+
+13
+00:01:12,400 --> 00:01:18,550
+And each lock stands on a bet: that one kind of puzzle will stay hard.
+
+14
+00:01:18,600 --> 00:01:24,950
+Nobody has dug to the bottom. No one has proved that any of these puzzles must be hard.
+
+15
+00:01:25,000 --> 00:01:32,350
+Factoring carries RSA, from 1977: software updates, four in ten website certificates, passports, older encrypted mail.
+
+16
+00:01:32,400 --> 00:01:39,950
+Elliptic curves carry the key exchange behind nearly all web traffic and chats, passkeys, and every Bitcoin and Ethereum wallet.
+
+17
+00:01:40,000 --> 00:01:47,550
+Hashes and ciphers do the heavy lifting everywhere. AES scrambles the data; SHA-2 fingerprints it, and mines Bitcoin.
+
+18
+00:01:47,600 --> 00:01:54,550
+Lattices and codes are new ground, opened for a reason we will come to. Most web browsing already leans on it as well.
+
+19
+00:01:54,600 --> 00:02:00,550
+And across a gap, on a different kind of ground, stands one small building. We will come back to it.
+
+20
+00:02:00,600 --> 00:02:06,150
+Bets have been lost before. West of the town lie the old workings.
+
+21
+00:02:06,200 --> 00:02:12,550
+Some locks were simply outgrown. In 1998 a purpose-built machine tried DES keys until one fitted: 56 hours.
+
+22
+00:02:12,600 --> 00:02:19,350
+More fell to better mathematics. MD5 in 2004, SHA-1 in 2017: two different files with the same fingerprint.
+
+23
+00:02:19,400 --> 00:02:27,550
+In 2022 two candidates for the new post-quantum standards fell to ordinary computers: one in a weekend, one in about an hour.
+
+24
+00:02:27,600 --> 00:02:34,750
+In July 2026 a third was withdrawn. The attack on it had been found by an AI model, in about sixty hours of work.
+
+25
+00:02:34,800 --> 00:02:40,750
+None of these puzzles had changed. Someone, or something, saw a shortcut. There was rarely any warning.
+
+26
+00:02:40,800 --> 00:02:46,750
+The threat everyone planned for was written down in 1994: a quantum computer running Shor’s algorithm.
+
+27
+00:02:46,800 --> 00:02:53,550
+It would undo factoring and every elliptic curve outright. Hashes and ciphers would lose some margin, and stand.
+
+28
+00:02:53,600 --> 00:02:59,950
+No such machine exists. The largest number Shor’s algorithm has honestly factored on real hardware is 15.
+
+29
+00:03:00,000 --> 00:03:07,450
+But the estimated size of the machine keeps falling: twenty million qubits in 2019, under a million in 2025, under a hundred thousand in 2026.
+
+30
+00:03:07,500 --> 00:03:14,950
+Surveyed experts put the chance of one within ten years between one in three and one in two. And traffic recorded today can be opened then.
+
+31
+00:03:15,000 --> 00:03:21,950
+So new locks were standardised in 2024 on ground that Shor’s algorithm does not reach: lattices and hashes, with codes to follow.
+
+32
+00:03:22,000 --> 00:03:29,450
+Nearly three quarters of the web traffic Cloudflare sees already agrees its keys with two locks at once: a curve and a lattice. Certificates have not moved.
+
+33
+00:03:29,500 --> 00:03:35,950
+The official dates were 2030 for the first step and 2035 for the last. That was the plan, until this autumn.
+
+34
+00:03:36,000 --> 00:03:42,950
+A quantum computer is the threat everyone planned for. The other way to lose a bet needs only a better idea.
+
+35
+00:03:43,000 --> 00:03:51,350
+In 2026 the ideas began to come from machines. In July an AI model broke a post-quantum candidate; in September AI agents set two factoring records.
+
+36
+00:03:51,400 --> 00:03:58,950
+In October machine-written proofs overturned a long-held belief about how hard some problems must be. Nothing in use was touched.
+
+37
+00:03:59,000 --> 00:04:07,150
+By mid-November rumours were everywhere: a lab had broken elliptic-curve signatures, could factor quickly, had proved P = NP.
+
+38
+00:04:07,200 --> 00:04:15,550
+On 30 November Anthropic published what its models had found about lattices, the new ground: a quantum attack, at a cost its reviewers called galactic.
+
+39
+00:04:15,600 --> 00:04:23,550
+Two days later the US government said the labs had disclosed something else, about cryptography already in use.
+
+40
+00:04:23,600 --> 00:04:32,550
+That night the head of Cloudflare, who had been briefed, was blunter. One of his replies was deleted within hours.
+
+41
+00:04:32,600 --> 00:04:40,950
+On 5 December Anthropic and OpenAI confirmed it: each had separately found weaknesses in deployed cryptography. The methods are withheld.
+
+42
+00:04:41,000 --> 00:04:49,350
+Which locks is not official. Press reports, and the NSA’s own checklist, point to the 256-bit elliptic curves.
+
+43
+00:04:49,400 --> 00:04:57,550
+So old ground was weakened by mathematics, with no quantum computer in sight. The official advice: move to the new locks now. The reviewers add: use two kinds at once.
+
+44
+00:04:57,600 --> 00:05:03,950
+So how firm is each piece of ground? Nobody can prove it. What follows is our reading of expert opinion on 9 December 2026.
+
+45
+00:05:04,000 --> 00:05:10,750
+Firmest of the bets: hashes and ciphers. Decades of attacks have shaved margins and broken nothing in current use.
+
+46
+00:05:10,800 --> 00:05:17,950
+Lattices, where everyone is now told to go: intact in practice, but 2026 brought the first cracks on paper and a broken cousin.
+
+47
+00:05:18,000 --> 00:05:24,950
+Codes are unsettled. One design is not yet a standard, and Germany’s security agency set the oldest aside this year.
+
+48
+00:05:25,000 --> 00:05:32,550
+Factoring holds at large key sizes. The 256-bit curves are under a cloud, and browsers have set dates to stop trusting some of them.
+
+49
+00:05:32,600 --> 00:05:38,350
+A large quantum computer would end both, whatever else happens.
+
+50
+00:05:38,400 --> 00:05:44,350
+One flag marks ground that is not a bet at all. First, though: where the stakes are most literal.
+
+51
+00:05:44,400 --> 00:05:51,350
+A coin is a lock with money behind it. Nearly every chain signs with elliptic curves and seals its history with a hash.
+
+52
+00:05:51,400 --> 00:05:58,750
+Suppose the curves gave way in practice. On Bitcoin about 7 million coins, over a third of the supply, sit behind keys that are already public.
+
+53
+00:05:58,800 --> 00:06:05,750
+The rest hide behind a hash until they are spent. On Ethereum, any account that has ever sent has shown its key; on Solana the address is the key.
+
+54
+00:06:05,800 --> 00:06:13,750
+A broken hash would be a different disaster: for Bitcoin, its mining and its history. That could be repaired by a fork. Stolen coins could not.
+
+55
+00:06:13,800 --> 00:06:20,950
+No large chain has changed its locks. A few small ones always signed with hashes or lattices: under 200 million dollars between them.
+
+56
+00:06:21,000 --> 00:06:28,750
+In December, developers of Bitcoin and of Ethereum proposed the same kind of new lock: signatures built from hashes. Lattices were passed over.
+
+57
+00:06:28,800 --> 00:06:36,350
+That would rest each chain on a single bet. A firm one, on today’s reading. Still a bet.
+
+58
+00:06:36,400 --> 00:06:42,550
+Across the gap the ground is of another kind. Here the locks are not bets: their security was proved.
+
+59
+00:06:42,600 --> 00:06:50,550
+In 1949 Claude Shannon showed that a message mixed with a truly random key as long as itself, used once, tells a reader nothing at all.
+
+60
+00:06:50,600 --> 00:06:57,750
+No better mathematics and no bigger machine changes that. There is no puzzle here for the Solver to solve.
+
+61
+00:06:57,800 --> 00:07:05,150
+A seal that no amount of computing helps to forge, and a secret split into shares, can be had the same way: Wegman and Carter, 1981; Shamir, 1979.
+
+62
+00:07:05,200 --> 00:07:12,550
+The price is steep. Keys as long as everything you will ever send, delivered in advance to everyone you will ever deal with.
+
+63
+00:07:12,600 --> 00:07:20,150
+So no strangers, no open membership, and disputes that mathematics cannot settle. For most of the internet that is no bargain.
+
+64
+00:07:20,200 --> 00:07:28,350
+Counterfoil is an experiment in paying that price for one thing: a ledger with no hard problem in it. Pads, seals, shares, a fixed set of validators.
+
+65
+00:07:28,400 --> 00:07:35,550
+It replaces nothing on this map. It is somewhere to stand if the bets go wrong.
+
+66
+00:07:35,600 --> 00:07:42,950
+The sources for every claim on these sheets are listed in the repository: docs/survey-sources.md.

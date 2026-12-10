@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Counterfoil · Plate II · The one-time pad</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 600px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="engine.js"></script>
+<script>
+'use strict';
+// Plate II. XOR with a pad, perfect secrecy, erasure, and why a pad is never
+// used twice: two ciphertexts under one pad XOR to the two messages.
+
+const COLS = 62, ROWS = 19, CELL = 4.2;
+const GW = COLS * CELL, GH = ROWS * CELL;
+const SLOT_GAP = 52;
+const X0 = (W - (3 * GW + 2 * SLOT_GAP)) / 2;
+const SLOT = [0, 1, 2].map((i) => X0 + i * (GW + SLOT_GAP));
+const GY = 116;
+
+const xorG = (a, b) => a.map((row, r) => row.map((v, c) => v ^ b[r][c]));
+const M1 = bitmap(COLS, ROWS, [['PAY BOB 25', 1, 2]]);
+const M2 = bitmap(COLS, ROWS, [['PAY EVE 99', 1, 11]]);
+const PB = bitsOf(COLS * ROWS, 77);
+const PAD = Array.from({ length: ROWS }, (_, r) => PB.slice(r * COLS, (r + 1) * COLS));
+const C1 = xorG(M1, PAD), C2 = xorG(M2, PAD), X = xorG(C1, C2);
+const GUESSES = ['PAY BOB 25', 'PAY EVE 99', 'SELL ALL', 'PAY BOB 2K', 'HI THERE'].map((s) => bitmap(COLS, ROWS, [[s, 1, 2]]));
+
+const T = { b2: 3.0, b3: 7.2, b4: 11.6, b5: 15.2, dur: 20.6 };
+const CAPTIONS = [
+  [0, 'A message is just bits.'],
+  [T.b2, 'Alice XORs it with fresh random pad. What comes out is noise.'],
+  [T.b3, 'Eve learns nothing: every message of that length fits some pad.'],
+  [T.b4, 'V1 XORs it with its copy of the same pad. Then both copies are erased.'],
+  [T.b5, 'Never use a pad twice: XOR two ciphertexts and the pad cancels out.'],
+];
+
+// --- the stage: Alice's house and the clearing house, joined by a telegraph line
+const STAGE_Y = 505;
+const AL = { x: 100 }, EV = { x: 470 }, V1 = { x: 868 };
+const alicePad = new Tape([[170, 470], [300, 470]], 15, 11);
+const v1Pad = new Tape([[800, 470], [668, 470]], 15, 11);
+const WIRE = [312, 300, 640, 300, 34];
+
+function desk(x, w, color, label) {
+  const top = 448;
+  shadowOn(3, 3, 0.16);
+  fillRR(x + 8, top + 30, 7, STAGE_Y - top - 30, 1, css(shade(color, 0.8)));
+  fillRR(x + w - 15, top + 30, 7, STAGE_Y - top - 30, 1, css(shade(color, 0.8)));
+  fillRR(x, top + 8, w, 26, 2, color);
+  fillRR(x - 6, top, w + 12, 9, 2, css(shade(color, 1.3)));
+  shadowOff();
+  fillRR(x, top + 8, w, 26, 2, null, ink(0.5), 0.8);
+  fillRR(x - 6, top, w + 12, 9, 2, null, ink(0.5), 0.8);
+  if (label) text(label, x + w / 2, top + 22, `600 11px ${FONT.sans}`, 'rgba(251,246,234,0.92)', 'center', 'middle', 1.5);
+}
+
+function slotLabel(i, s, a = 1, color = ink(0.7)) {
+  withAlpha(a, () => text(s, SLOT[i] + GW / 2, GY + GH + 16, `600 11.5px ${FONT.sans}`, color, 'center', 'middle', 0.6));
+}
+function slotFrame(i, a = 0.35) {
+  withAlpha(a, () => { ctx.save(); ctx.setLineDash([3, 4]); fillRR(SLOT[i] - 4, GY - 4, GW + 8, GH + 8, 3, null, ink(0.5), 0.9); ctx.restore(); });
+}
+const bitsAt = (g) => (c, r) => g[r][c];
+function grid(i, g, o = {}) { bitGrid(SLOT[i], GY, COLS, ROWS, CELL, bitsAt(g), o); }
+function padGrid(i, g, o = {}) {
+  const { erased = 0, alpha = 1, upTo = COLS } = o;
+  withAlpha(alpha, () => {
+    shadowOn(2, 3, 0.16); fillRR(SLOT[i] - 4, GY - 4, GW + 8, GH + 8, 3, C.tape); shadowOff();
+    fillRR(SLOT[i] - 4, GY - 4, GW + 8, GH + 8, 3, null, css(C.tapeEdge), 0.9);
+    const ec = Math.floor(erased * COLS);
+    if (ec > 0) fillRR(SLOT[i] - 4, GY - 4, ec * CELL + 4, GH + 8, 3, C.blank);
+    ctx.fillStyle = C.hole;
+    for (let r = 0; r < ROWS; r++) for (let c = ec; c < upTo; c++) if (g[r][c]) { ctx.beginPath(); ctx.arc(SLOT[i] + (c + 0.5) * CELL, GY + (r + 0.5) * CELL, CELL * 0.36, 0, TAU); ctx.fill(); }
+  });
+}
+function operator(i, s, a = 1) { withAlpha(a, () => text(s, SLOT[i] + GW + SLOT_GAP / 2, GY + GH / 2, `30px ${FONT.serif}`, C.ink, 'center')); }
+function sweepLine(col, a = 1) {
+  const x = col * CELL;
+  withAlpha(a, () => {
+    for (const i of [0, 1]) fillRR(SLOT[i] + x - 1, GY - 7, CELL + 2, GH + 14, 2, 'rgba(201,150,58,0.55)');
+  });
+}
+function partial(i, g, col, o = {}) { bitGrid(SLOT[i], GY, COLS, ROWS, CELL, (c, r) => (c < col ? g[r][c] : 0), o); }
+
+function scene(t) {
+  // ---------------------------------------------------------- stage
+  building(300, STAGE_Y, 70, 96, { color: '#EBE2CE', seed: 2 });
+  building(372, STAGE_Y, 58, 132, { color: '#EBE2CE', seed: 3 });
+  building(520, STAGE_Y, 64, 112, { color: '#EBE2CE', seed: 4 });
+  building(586, STAGE_Y, 48, 84, { color: '#EBE2CE', seed: 6 });
+  building(32, STAGE_Y, 190, 150, { kind: 'house', color: '#E2D5B9', seed: 7 });
+  building(664, STAGE_Y, 262, 164, { kind: 'bank', color: '#E2D5B9', label: 'CLEARING HOUSE' });
+  floor(STAGE_Y);
+  pole(WIRE[0] - 10, STAGE_Y, 212); pole(WIRE[2] + 10, STAGE_Y, 212);
+  const wf = wire(...WIRE);
+  lamp(392, STAGE_Y, 150);
+  const wq = wf(0.62);
+  callout(['a public line', 'anyone can listen in'], 430, 268, [[wq[0], wq[1] + 1]], win(t, 0.6, T.b3 - 0.3, 0.3), 'left');
+  desk(150, 150, C.tealDeep, 'ALICE');
+  desk(662, 150, C.navy, 'V1');
+  // reels and their pad tapes, erased where used
+  const usedA = 54 * eout(seg(t, T.b2 + 2.9, T.b2 + 3.5)) + 44 * eout(seg(t, T.b5 + 0.4, T.b5 + 1.0));
+  const usedV = 54 * eout(seg(t, T.b4 + 1.9, T.b4 + 2.5));
+  alicePad.draw(0, usedA); v1Pad.draw(0, usedV);
+  reel(170, 432, 17, { turn: usedA * 0.05 });
+  reel(800, 432, 17, { turn: -usedV * 0.05 });
+  text('pad', 236, 488, `italic 12px ${FONT.serif}`, ink(0.62), 'center');
+  text('same pad', 734, 488, `italic 12px ${FONT.serif}`, ink(0.62), 'center');
+
+  // characters
+  const writing = hump(t, T.b2 + 0.2, T.b2 + 3.6);
+  person(AL.x, STAGE_Y, 1.1, 'alice', { armR: -0.2 - 0.9 * writing - 0.7 * hump(t, T.b3, T.b3 + 0.9), armL: 0.1 });
+  const peek = hump(t, T.b3 + 0.9, T.b3 + 3.8), cheer = hump(t, T.b5 + 2.6, T.dur - 0.9);
+  person(EV.x, STAGE_Y, 1.1, 'eve', {
+    armR: -0.25 - 2.0 * peek - 2.6 * cheer, armL: 0.2 + 2.4 * cheer, look: -peek,
+    hold: peek > 0.05 ? { side: 1, draw: () => magnifier(10) } : null, bob: 6 * Math.abs(Math.sin(t * 9)) * cheer,
+  });
+  const work = hump(t, T.b4 + 0.2, T.b4 + 2.2);
+  person(V1.x, STAGE_Y, 1.1, 'clerk', { flip: true, armR: -0.2 - 0.9 * work, armL: 0.1 });
+
+  // the ciphertext rides the telegraph wire, hanging from a clip
+  const go = seg(t, T.b3 + 0.3, T.b3 + 3.7);
+  if (go > 0 && t < T.b4 + 0.6) {
+    const e = eio(go), [x, y] = wf(e);
+    const land = seg(t, T.b4, T.b4 + 0.5);
+    ctx.save(); ctx.translate(x, y); ctx.globalAlpha *= 1 - land; ctx.rotate(0.06 * Math.sin(t * 7));
+    line(0, 0, 0, 6, ink(0.7), 1.2); fillRR(-3, 4, 6, 4, 1, C.brass);
+    bitGrid(-31, 12, COLS, ROWS, 1, bitsAt(C1), { gap: 0, frame: true, off: C.card });
+    ctx.restore();
+  }
+  // Eve's notebook of guesses
+  const eveA = win(t, T.b3 + 1.1, T.b4 - 0.1, 0.3);
+  withAlpha(eveA, () => {
+    fillRR(EV.x - 192, 360, 150, 54, 10, 'rgba(251,246,234,0.97)', ink(0.4));
+    ctx.beginPath(); ctx.moveTo(EV.x - 50, 380); ctx.lineTo(EV.x - 26, 392); ctx.lineTo(EV.x - 50, 398); ctx.fillStyle = 'rgba(251,246,234,0.97)'; ctx.fill();
+    text('"Could be anything."', EV.x - 117, 379, `italic 13px ${FONT.serif}`, C.ink, 'center');
+    text('every guess fits some pad', EV.x - 117, 398, `500 10.5px ${FONT.sans}`, ink(0.6), 'center');
+  });
+  const winA = hump(t, T.b5 + 2.6, T.dur - 0.9);
+  withAlpha(winA, () => {
+    fillRR(EV.x - 170, 362, 124, 38, 10, 'rgba(251,246,234,0.97)', ink(0.4));
+    text('"Got them both."', EV.x - 108, 381, `italic 13px ${FONT.serif}`, C.vermilion, 'center');
+  });
+
+  // ----------------------------------------------------- equations
+  // Beat 1: the message types itself in.
+  if (t < T.b3) {
+    const typed = Math.min(10, Math.floor(seg(t, 0.4, 2.3) * 11)) * 6;
+    const g = t < T.b2 ? M1.map((row) => row.map((v, c) => (c < typed ? v : 0))) : M1;
+    grid(0, g, { alpha: 1 });
+    slotLabel(0, 'MESSAGE');
+    const eqA = seg(t, T.b2, T.b2 + 0.4);
+    operator(0, '⊕', eqA); operator(1, '=', eqA);
+    slotFrame(1, 0.35 * (1 - eqA)); slotFrame(2, 0.35 * (1 - eqA));
+    // the pad rises from Alice's reel
+    const rise = eout(seg(t, T.b2 + 0.1, T.b2 + 0.8));
+    if (rise > 0) {
+      ctx.save(); ctx.translate(0, (1 - rise) * 260); ctx.globalAlpha *= rise;
+      padGrid(1, PAD, { erased: seg(t, T.b2 + 2.9, T.b2 + 3.5) });
+      ctx.restore();
+      slotLabel(1, 'PAD (RANDOM)', rise);
+    }
+    // XOR sweep
+    const sw = seg(t, T.b2 + 1.0, T.b2 + 2.7), col = Math.floor(sw * COLS);
+    if (sw > 0) {
+      partial(2, C1, sw >= 1 ? COLS : col);
+      if (sw < 1) sweepLine(col);
+      slotLabel(2, 'CIPHERTEXT', seg(t, T.b2 + 1.0, T.b2 + 1.4));
+    }
+    // XOR rule
+    withAlpha(win(t, T.b2 + 0.6, T.b3, 0.3), () => {
+      text('0⊕0 = 0    0⊕1 = 1    1⊕0 = 1    1⊕1 = 0', W / 2, GY + GH + 44, `12px ${FONT.mono}`, ink(0.7), 'center');
+    });
+  }
+  // Beat 3: Eve tries messages; each one implies a pad.
+  else if (t < T.b4) {
+    const a = seg(t, T.b3, T.b3 + 0.35);
+    grid(0, C1); slotLabel(0, 'WHAT EVE SEES');
+    operator(0, '⊕', 1); operator(1, '=', 1);
+    const k = Math.min(GUESSES.length - 1, Math.floor(seg(t, T.b3 + 0.6, T.b4 - 0.3) * GUESSES.length));
+    const guess = GUESSES[k], padFor = xorG(C1, guess);
+    withAlpha(a, () => {
+      padGrid(1, padFor);
+      slotLabel(1, 'SOME PAD');
+      grid(2, guess);
+      slotLabel(2, 'A GUESS', 1, C.plum);
+    });
+    withAlpha(a, () => text('Each guess comes with a pad that makes it fit, and every pad is equally likely.', W / 2, GY + GH + 44, `italic 13px ${FONT.serif}`, ink(0.72), 'center'));
+  }
+  // Beat 4: V1 decrypts, then erases.
+  else if (t < T.b5) {
+    const a = seg(t, T.b4, T.b4 + 0.35);
+    withAlpha(a, () => {
+      grid(0, C1); slotLabel(0, 'CIPHERTEXT');
+      operator(0, '⊕', 1); operator(1, '=', 1);
+      padGrid(1, PAD, { erased: seg(t, T.b4 + 1.9, T.b4 + 2.5) });
+      slotLabel(1, seg(t, T.b4 + 1.9, T.b4 + 2.5) >= 1 ? 'PAD, ERASED' : 'V1\'S COPY OF THE PAD', 1, seg(t, T.b4 + 1.9, T.b4 + 2.5) >= 1 ? C.vermilion : ink(0.7));
+      const sw = seg(t, T.b4 + 0.4, T.b4 + 1.7), col = Math.floor(sw * COLS);
+      partial(2, M1, sw >= 1 ? COLS : col, { on: C.teal });
+      if (sw > 0 && sw < 1) sweepLine(col);
+      slotLabel(2, 'MESSAGE', seg(t, T.b4 + 0.4, T.b4 + 0.8), C.teal);
+    });
+    withAlpha(seg(t, T.b4 + 2.4, T.b4 + 2.8), () => text('Erased pad is zeros on disk, and is never read again.', W / 2, GY + GH + 44, `italic 13px ${FONT.serif}`, ink(0.72), 'center'));
+  }
+  // Beat 5: the same pad used twice.
+  else {
+    const a = seg(t, T.b5, T.b5 + 0.35);
+    withAlpha(a, () => {
+      grid(0, C1); slotLabel(0, 'PAY BOB 25 ⊕ PAD');
+      operator(0, '⊕', 1); operator(1, '=', 1);
+    });
+    const c2 = seg(t, T.b5 + 0.4, T.b5 + 1.0);
+    withAlpha(c2, () => { grid(1, C2); slotLabel(1, 'PAY EVE 99 ⊕ THE SAME PAD', 1, C.vermilion); });
+    const sw = seg(t, T.b5 + 1.3, T.b5 + 2.6), col = Math.floor(sw * COLS);
+    if (sw > 0) {
+      partial(2, X, sw >= 1 ? COLS : col, { on: C.vermilion });
+      if (sw < 1) sweepLine(col);
+      slotLabel(2, 'BOTH MESSAGES', seg(t, T.b5 + 1.3, T.b5 + 1.7), C.vermilion);
+    }
+    const st = seg(t, T.b5 + 2.7, T.b5 + 3.0);
+    if (st > 0) rubberStamp(SLOT[1] + GW / 2, GY + GH / 2 + 2, 'NEVER TWICE', { color: C.vermilion, s: 1 + 0.8 * (1 - eout(st)), alpha: clamp(st * 2), angle: -0.1, size: 15 });
+    withAlpha(seg(t, T.b5 + 2.0, T.b5 + 2.4), () => text('The pad store burns every byte it hands out, crash or no crash.', W / 2, GY + GH + 44, `italic 13px ${FONT.serif}`, ink(0.72), 'center'));
+  }
+}
+
+runPlate({ plate: 2, title: 'The one-time pad', captions: CAPTIONS, dur: T.dur, scene });
+</script>
+</body>
+</html>

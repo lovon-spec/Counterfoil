@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Survey · Sheet VIII · Ground that is not a bet</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 540px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>window.PLATE = { H: 540, FPS: 30 };</script>
+<script src="../engine.js"></script>
+<script src="kit.js"></script>
+<script src="world.js"></script>
+<script>
+'use strict';
+// Sheet VIII. Across the gap: the one kind of ground whose locks are proved
+// rather than bet on. The Solver finds nothing there to solve. Then the price
+// of building on it, and the one building that pays that price: Counterfoil.
+
+const T = { b2: 6.6, b3: 14.6, b4: 21.8, b5: 29.2, b6: 36.6, b7: 44.2, b8: 52.4, end: 59.6, dur: 67.0 };
+const CAPTIONS = [
+  [0, 'Across the gap the ground is of another kind. Here the locks are not bets: their security was proved.'],
+  [T.b2, 'In 1949 Claude Shannon showed that a message mixed with a truly random key as long as itself, used once, tells a reader nothing at all.'],
+  [T.b3, 'No better mathematics and no bigger machine changes that. There is no puzzle here for the Solver to solve.'],
+  [T.b4, 'A seal that no amount of computing helps to forge, and a secret split into shares, can be had the same way: Wegman and Carter, 1981; Shamir, 1979.'],
+  [T.b5, 'The price is steep. Keys as long as everything you will ever send, delivered in advance to everyone you will ever deal with.'],
+  [T.b6, 'So no strangers, no open membership, and disputes that mathematics cannot settle. For most of the internet that is no bargain.'],
+  [T.b7, 'Counterfoil is an experiment in paying that price for one thing: a ledger with no hard problem in it. Pads, seals, shares, a fixed set of validators.'],
+  [T.b8, 'It replaces nothing on this map. It is somewhere to stand if the bets go wrong.'],
+  [T.end, 'The sources for every claim on these sheets are listed in the repository: docs/survey-sources.md.'],
+];
+
+// The map ends just east of the proven ground; the blank paper beyond it carries the notes.
+const NEAR = { x: 1800, y: 64, z: 0.85 }, NX = 598, NW = 328;
+const KEYS = [
+  { t: 0, x: 1180, y: 62, z: 0.6 },
+  { t: 3.4, ...NEAR, from: 0.4 },
+  { t: T.b8 + 3.0, x: 935, y: 62, z: 0.474, from: T.b8 + 0.2 },
+  { t: T.dur, x: 935, y: 62, z: 0.474 },
+];
+
+// ------------------------------------------------------- the one-time pad
+// "PAY BOB 25" as dots, a pad of coin-flips, and their sum: noise. Under the
+// noise, the other messages it could equally be, each with its own pad.
+const COLS = 59, ROWS = 7, CELL = 2.9;
+const MSGS = ['PAY BOB 25', 'PAY EVE 99', 'NO PAYMENT'];
+const GRID = MSGS.map((m) => bitmap(COLS, ROWS, [[m, 0, 0]]));
+const NOISE = bitsOf(COLS * ROWS, 91);
+function otpCard(t) {
+  const k = seg(t, T.b2 + 0.3, T.b2 + 0.9) * (1 - seg(t, T.b4 - 0.4, T.b4 + 0.1));
+  panel(NX, 96, NW, 186, 'THE ONE-TIME PAD', k, () => {
+    const gw = COLS * CELL, gx = 34, lx = gx + gw + 14, lab = `italic 12.5px ${FONT.serif}`;
+    // which message the noise is being read as
+    const alt = Math.max(0, Math.floor((t - T.b3 - 2.6) / 1.5 + 1e-6)) % 3, m = GRID[alt];
+    bitGrid(gx, 38, COLS, ROWS, CELL, (c, r) => m[r][c], { on: alt ? C.vermilion : C.ink, gap: 0.6 });
+    text(alt ? 'or this message' : 'the message', lx, 48, lab, alt ? C.vermilion : ink(0.72), 'left');
+    const pa = seg(t, T.b2 + 1.6, T.b2 + 2.2), na = seg(t, T.b2 + 3.0, T.b2 + 3.6);
+    withAlpha(pa, () => text('⊕', 17, 84, `600 16px ${FONT.sans}`, C.ink, 'center'));
+    bitGrid(gx, 74, COLS, ROWS, CELL, (c, r) => (m[r][c] ^ NOISE[r * COLS + c] ? 1 : 0), { on: 'rgba(59,51,38,0.9)', off: C.tape, gap: 0.6, alpha: pa });
+    withAlpha(pa, () => { text(alt ? 'with this pad' : 'a random pad,', lx, alt ? 84 : 78, lab, ink(0.72), 'left'); if (!alt) text('used once', lx, 92, lab, ink(0.72), 'left'); });
+    withAlpha(na, () => text('=', 17, 120, `600 16px ${FONT.sans}`, C.ink, 'center'));
+    bitGrid(gx, 110, COLS, ROWS, CELL, (c, r) => NOISE[r * COLS + c], { on: C.ink, gap: 0.6, alpha: na });
+    withAlpha(na, () => text('what travels', lx, 120, lab, ink(0.72), 'left'));
+    withAlpha(seg(t, T.b2 + 4.4, T.b2 + 5.0), () => { text('Every message of this length fits the same', 16, 150, `italic 13.5px ${FONT.serif}`, ink(0.78), 'left'); text('noise equally well. That is the proof.', 16, 167, `italic 13.5px ${FONT.serif}`, ink(0.78), 'left'); });
+  });
+  claimStamp(NX + NW - 52, 112, 'proven', { k: seg(t, T.b2 + 5.2, T.b2 + 5.6) * (1 - seg(t, T.b4 - 0.4, T.b4)), angle: -0.1, size: 12 });
+}
+
+// ------------------------------------------------------------ small cards
+function note(x, y, w, title, lines, k, color) {
+  if (k <= 0) return;
+  panel(x, y, w, 30 + lines.length * 15.5, null, k, () => {
+    fillRR(0, 0, 5, 30 + lines.length * 15.5, 2, color || C.green);
+    text(title, 15, 17, `600 10.5px ${FONT.sans}`, C.ink, 'left', 'middle', 1.4);
+    lines.forEach((l, i) => text(l, 15, 36 + i * 15.5, `italic 13px ${FONT.serif}`, ink(0.76), 'left'));
+  });
+}
+function padCase() {   // drawn in the courier's hand
+  fillRR(-13, 0, 26, 17, 2, '#6B4F33', ink(0.6), 0.8); fillRR(-4, -4, 8, 5, 2, null, '#3A2A1C', 1.6);
+  circle(-5, 9, 3.4, css(C.tape), css(C.tapeEdge), 0.7); circle(5, 9, 3.4, css(C.tape), css(C.tapeEdge), 0.7);
+}
+
+// ------------------------------------------------------------------ scene
+function scene(t) {
+  const st = worldState(), cam = camAt(t, KEYS), back = seg(t, T.b8 + 0.4, T.b8 + 3.0);
+  // the bets, as autumn left them
+  st.block.curve = { crack: 0.78 }; st.block.latt = { crack: 0.62 }; st.block.code = { crack: 0.5 };
+  st.app.house = { named: 1 };
+  st.reveal = { house: seg(t, T.b7 + 0.8, T.b7 + 1.6) };
+  focusBlocks(st, ['proof'], 0.5 * seg(t, 1.8, 3.2) * (1 - back));
+  focusApps(st, ['house'], 0.6 * seg(t, 1.8, 3.2) * (1 - back));
+  // each proved lock is lit as it is named
+  st.scheme.otp = { hi: win(t, T.b2 + 0.6, T.b4 - 0.2, 0.5) };
+  st.scheme.wc = { hi: win(t, T.b4 + 0.6, T.b4 + 3.6, 0.5) };
+  st.scheme.shamir = { hi: win(t, T.b4 + 3.2, T.b5 - 0.2, 0.5) };
+  const lit = seg(t, T.b7 + 0.6, T.b7 + 2.0);
+  if (lit > 0) { lightLinks(st, 'house', lit); st.app.house.hi = lit * (1 - back); }
+
+  // the Solver crosses the bridge, taps the pad, and gets nothing
+  const out = eio(seg(t, T.b3 - 2.2, T.b3 + 0.6)), home = eio(seg(t, T.b4 + 0.6, T.b4 + 3.4));
+  const sx = lerp(1502, 1650, out) + (1502 - 1650) * home, walking = Math.max(hump(t, T.b3 - 2.2, T.b3 + 0.6), hump(t, T.b4 + 0.6, T.b4 + 3.4)), step = (out + home) * 10 * Math.PI;
+  const tap = seg(t, T.b3 + 0.7, T.b3 + 1.1) * (1 - seg(t, T.b3 + 2.4, T.b3 + 2.9)), shrug = seg(t, T.b3 + 3.0, T.b3 + 3.5) * (1 - seg(t, T.b4 - 0.3, T.b4 + 0.4));
+  const tired = seg(t, T.b4 + 3.4, T.b4 + 5.0);
+  // the courier brings pads over, case after case
+  const trips = [T.b5 + 0.4, T.b5 + 3.2], cx = trips.map((a) => lerp(1396, 1716, eio(seg(t, a, a + 2.6))));
+  st.front = () => {
+    {
+      const bob = 2 * Math.abs(Math.sin(step)) * walking;
+      let armR = [-0.1 + 0.1 * Math.sin(step) * walking, 0.05], armL = [0.1 + 0.1 * Math.sin(step) * walking, -0.05];
+      if (tap > 0) armR = blend2(armR, [-0.5, 0.3], eio(tap));
+      if (shrug > 0) { armR = blend2(armR, [-0.95, -1.75], eio(shrug)); armL = blend2(armL, [0.95, 1.75], eio(shrug)); }
+      solver(sx, -bob, 0.86, { armR, armL, step, flip: home > 0.02 && home < 0.98, look: 0.5 + 0.5 * seg(home, 0.98, 1), lookUp: -0.7 * tap, head: 0.13 * eio(shrug) + 0.1 * tired, key: spinAngle(t, 2.6, T.b4 + 3.4, T.b4 + 5.4), gearA: spinAngle(t, 1.6, T.b4 + 3.4, T.b4 + 5.4) + 5 * tap, alpha: 1 - 0.55 * back });
+      if (tap > 0.05) { const hl = handAt(1, armR); tongs(sx + hl[0] * 0.86, -bob + hl[1] * 0.86, 1684, 34, eio(tap)); }
+    }
+    trips.forEach((a, i) => {
+      if (t < a || t > a + 3.1) return;
+      const u = seg(t, a, a + 2.6), sag = 9 * 4 * clamp((cx[i] - 1520) / 110) * (1 - clamp((cx[i] - 1520) / 110));
+      person(cx[i], (cx[i] > 1520 && cx[i] < 1630 ? sag : 0) - 2 * Math.abs(Math.sin(u * 22)), 0.56, 'courier', { hold: { side: 1, draw: padCase }, armR: -0.2, alpha: 1 - seg(t, a + 2.6, a + 3.0), look: 1 });
+    });
+    // pads stacking up at the clearing house; one for every pair
+    const n = Math.floor(clamp((t - T.b5 - 2.6) / 4.2) * 6 + (t > T.b5 + 2.9 ? 1 : 0));
+    for (let i = 0; i < Math.min(7, n) && t > T.b5 + 2.9; i++) reel(1868 + (i % 2) * 15, -9 - Math.floor(i / 2) * 15, 8, { turn: i, fill: 0.85 });
+    // the validators come out when the house is named
+    const v = seg(t, T.b7 + 1.2, T.b7 + 2.4);
+    ['clerk', 'clerk2', 'clerk3', 'clerk4'].forEach((who, i) => { const s = eback(seg(v, i * 0.18, 0.46 + i * 0.18)); if (s > 0) { ctx.save(); ctx.translate(1716 + i * 37, 0); ctx.scale(s, s); person(0, 0, 0.46, who, { alpha: 1 - 0.3 * back }); ctx.restore(); } });
+  };
+  drawWorld(cam, st, t);
+
+  // what the Solver sees in the pad: noise, and nothing to choose between
+  const th = win(t, T.b3 + 1.3, T.b4 - 0.2, 0.3);
+  if (th > 0) {
+    const [hx, hy] = toScreen(cam, sx, -150);
+    withLayer(th, () => {
+      const f = 'rgba(251,246,234,0.97)', bx = hx - 112, by = Math.max(92, hy - 8);
+      shadowOn(2, 3, 0.14); fillRR(bx, by, 86, 46, 12, f); shadowOff(); fillRR(bx, by, 86, 46, 12, null, ink(0.4), 0.9);
+      circle(bx + 90, by + 40, 3.4, f, ink(0.4), 0.9); circle(bx + 98, by + 46, 2.2, f, ink(0.4), 0.9);
+      ctx.save(); ctx.translate(bx + 10, by + 11); noiseCard(40, 24, 41 + (Math.floor(t * 4) % 3), { sealed: false }); ctx.restore();
+      text('?', bx + 68, by + 24, `600 25px ${FONT.serif}`, C.vermilion, 'center');
+    });
+  }
+  otpCard(t);
+
+  // the other two proved tools
+  const out4 = 1 - seg(t, T.b5 - 0.4, T.b5 + 0.1);
+  note(NX, 100, NW, 'WEGMAN–CARTER SEAL, 1981', ['a tag no forger can produce, except by', 'luck, with odds that can be computed'], seg(t, T.b4 + 0.7, T.b4 + 1.3) * out4);
+  note(NX, 174, NW, 'SHAMIR’S SHARING, 1979', ['a secret cut into shares; too few of', 'them reveal nothing whatever'], seg(t, T.b4 + 3.2, T.b4 + 3.8) * out4);
+  // the price
+  const out5 = 1 - seg(t, T.b6 - 0.4, T.b6 + 0.1);
+  note(NX, 100, NW, 'PADS, CARRIED BY HAND', ['one for every pair who will ever talk,', 'as long as all they will ever say'], seg(t, T.b5 + 0.9, T.b5 + 1.5) * out5, C.gold);
+  note(NX, 174, NW, 'AND NEVER USED TWICE', ['every message burns pad;', 'when it runs out, sending stops'], seg(t, T.b5 + 3.4, T.b5 + 4.0) * out5, C.gold);
+  const out6 = 1 - seg(t, T.b7 - 0.4, T.b7 + 0.1);
+  note(NX, 100, NW, 'NO STRANGERS', ['you cannot open an account', 'with someone you have never met'], seg(t, T.b6 + 0.7, T.b6 + 1.3) * out6, C.vermilion);
+  note(NX, 174, NW, 'A FIXED MEMBERSHIP', ['a known set of validators; fewer', 'than a third of them may fail'], seg(t, T.b6 + 2.2, T.b6 + 2.8) * out6, C.vermilion);
+  note(NX, 248, NW, 'A COURT FOR DISPUTES', ['a seal convinces the one who', 'holds its key, not a third party'], seg(t, T.b6 + 3.7, T.b6 + 4.3) * out6, C.vermilion);
+  // the building, named
+  const k7 = seg(t, T.b7 + 0.4, T.b7 + 1.0) * (1 - seg(t, T.b8 - 0.2, T.b8 + 0.5));
+  if (k7 > 0) panel(NX, 100, NW, 104, null, k7, () => {
+    chequeMark(16, 16, 74, 38);
+    text('COUNTERFOIL', 104, 28, `400 19px ${FONT.didot}`, C.ink, 'left', 'middle', 5);
+    text('an experimental ledger', 104, 49, `italic 13.5px ${FONT.serif}`, ink(0.72), 'left');
+    text('one-time pads  ·  Wegman–Carter seals', 16, 74, `600 10.5px ${FONT.sans}`, ink(0.78), 'left', 'middle', 0.6);
+    text('Shamir sharing  ·  agreement without signatures', 16, 90, `600 10.5px ${FONT.sans}`, ink(0.78), 'left', 'middle', 0.6);
+  });
+
+  // the end card
+  const e = seg(t, T.end, T.end + 1.2);
+  if (e > 0) {
+    ctx.fillStyle = css(C.paper, 0.9 * e); ctx.fillRect(15, 15, W - 30, H - 30 - 62);
+    withAlpha(e, () => {
+      chequeMark(W / 2 - 50, 132, 100, 52);
+      text('COUNTERFOIL', W / 2 + 7, 230, `400 38px ${FONT.didot}`, C.ink, 'center', 'middle', 14);
+      text('a ledger that relies on no hard math problem', W / 2, 266, `italic 17px ${FONT.serif}`, ink(0.74), 'center');
+      line(W / 2 - 150, 288, W / 2 - 12, 288, ink(0.4), 0.8); line(W / 2 + 12, 288, W / 2 + 150, 288, ink(0.4), 0.8);
+      ctx.save(); ctx.translate(W / 2, 288); ctx.rotate(Math.PI / 4); ctx.fillStyle = C.vermilion; ctx.fillRect(-3.5, -3.5, 7, 7); ctx.restore();
+      text('experimental  ·  open source', W / 2 + 1, 316, `600 11px ${FONT.sans}`, ink(0.7), 'center', 'middle', 2.2);
+      text('github.com/lovon-spec/counterfoil', W / 2, 342, `15px ${FONT.mono}`, C.ink, 'center');
+      text('What the locks stand on: a survey of cryptography as it stood on 9 December 2026', W / 2, 398, `italic 13.5px ${FONT.serif}`, ink(0.66), 'center');
+      text('sources: github.com/lovon-spec/counterfoil/blob/main/docs/survey-sources.md', W / 2, 421, `11.5px ${FONT.mono}`, ink(0.74), 'center');
+    });
+  }
+}
+
+// The last sheet drops the stage edges under the end card.
+runSheet({
+  sheet: 8, title: 'Ground that is not a bet', captions: CAPTIONS, dur: T.dur, mood: 'resolve', scene,
+  cues: [[2.6, 'chime'], [T.b2 + 5.3, 'bell'], [T.b3 + 0.9, 'tick'], [T.b3 + 3.1, 'fall'], [T.b5 + 3.0, 'thud'], [T.b5 + 5.8, 'thud'], [T.b7 + 0.9, 'chime'], [T.b8 + 0.4, 'rise'], [T.end, 'mood', 'end'], [T.end + 0.6, 'bell']],
+});
+</script>
+</body>
+</html>

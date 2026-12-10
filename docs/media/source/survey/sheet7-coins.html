@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Survey · Sheet VII · Money on it</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 540px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>window.PLATE = { H: 540, FPS: 30 };</script>
+<script src="../engine.js"></script>
+<script src="kit.js"></script>
+<script src="world.js"></script>
+<script>
+'use strict';
+// Sheet VII. What the coins stand on. Each coin is a pier on two piles, one for
+// its signatures and one for its hashes, and the ground is drawn as strata: a
+// pile ends in the stratum its lock rests on. Two what-ifs are tried and wound
+// back. Then Bitcoin and Ethereum each drive a new pile, into the same stratum.
+
+const T = { b2: 7.4, b3: 14.8, b4: 21.8, b5: 29.8, b6: 37.0, b7: 44.8, dur: 52.8 };
+const CAPTIONS = [
+  [0, 'A coin is a lock with money behind it. Nearly every chain signs with elliptic curves and seals its history with a hash.'],
+  [T.b2, 'Suppose the curves gave way in practice. On Bitcoin about 7 million coins, over a third of the supply, sit behind keys that are already public.'],
+  [T.b3, 'The rest hide behind a hash until they are spent. On Ethereum, any account that has ever sent has shown its key; on Solana the address is the key.'],
+  [T.b4, 'A broken hash would be a different disaster: for Bitcoin, its mining and its history. That could be repaired by a fork. Stolen coins could not.'],
+  [T.b5, 'No large chain has changed its locks. A few small ones always signed with hashes or lattices: under 200 million dollars between them.'],
+  [T.b6, 'In December, developers of Bitcoin and of Ethereum proposed the same kind of new lock: signatures built from hashes. Lattices were passed over.'],
+  [T.b7, 'That would rest each chain on a single bet. A firm one, on today’s reading. Still a bet.'],
+];
+// The moments that the picture and the score share.
+const AT = {
+  whatIf: T.b2 + 0.3, give: T.b2 + 0.9, card: T.b2 + 2.6, early: T.b2 + 4.9,
+  rest: T.b3 + 0.5, eth: T.b3 + 2.4, sol: T.b3 + 4.6,
+  heal: T.b4 + 0.1, whatIf2: T.b4 + 1.2, snap: T.b4 + 1.7, mining: T.b4 + 2.5, history: T.b4 + 3.1, fork: T.b4 + 4.4, moral: T.b4 + 5.3,
+  ring: T.b5 + 1.6, qrl: T.b5 + 2.4, abel: T.b5 + 3.0, sum: T.b5 + 4.0,
+  newBtc: T.b6 + 0.9, newEth: T.b6 + 1.8, same: T.b6 + 4.2, passed: T.b6 + 6.1,
+  bet: T.b7 + 0.7, rise: T.b7 + 2.8,
+};
+
+// ------------------------------------------------------------- the ground
+// Three strata in the colours of the main map. G is ground level. The hashes
+// run on below the stage until the last beat lifts the picture by RISE.
+const G = 281, Y1 = 364, Y2 = 394, Y3 = 490, RISE = 64;
+const wav = (x, ph) => 1.6 * Math.sin(x * 0.019 + ph) + 0.9 * Math.sin(x * 0.047 + ph * 2.3);
+const edge = (y, ph) => { const p = []; for (let x = 4; x <= 956; x += 12) p.push([x, y + wav(x, ph)]); return p; };
+const E1 = edge(Y1, 1.9), E2 = edge(Y2, 3.1), E3 = edge(Y3, 4.4);
+const tintOf = (id) => mix(BLOCK[id].color, C.paper, 0.64);
+const NAMES = [[['ELLIPTIC', 'CURVES'], G + 53], [['LATTICES'], Y1 + 14], [['HASHES'], Y2 + 55]];
+// Where the curves crack if they give way: [x, length]. The cracks over the
+// labelled piles are short, to stay clear of the tags. The ground between two
+// cracks drops as one slab.
+const CRACK_AT = [[50, 22], [164, 22], [268, 22], [372, 22], [476, 62], [580, 70], [684, 58], [800, 66], [884, 60]];
+const CRACKS = CRACK_AT.map(([x, len], i) => crackLine(31 + i * 5, x, G, len, Math.PI / 2 + (i % 2 ? 0.2 : -0.22), { step: 8, wander: 0.7, branch: 0.34 }));
+const SLABS = (() => { const r = rng(12), xs = [4, ...CRACK_AT.map((c) => c[0]), 956]; return xs.slice(1).map((b, i) => [xs[i], b, 3.6 + r() * 2.8]); })();
+function surface(sink) {
+  const p = [];
+  for (const [a, b, drop] of SLABS) { for (let x = a; x < b; x += 12) p.push([x, G + wav(x, 0.4) + sink * drop]); p.push([b, G + wav(b, 0.4) + sink * drop]); }
+  return p;
+}
+// The textures: the curve itself scattered about, a regular grid of dots, a
+// random stipple. The left edge is kept clear for the names of the strata.
+const TEX = (() => {
+  const r = rng(7), glyphs = [], dots = [], specks = [];
+  for (let gx = 24; gx < 950; gx += 44) for (let gy = G + 22; gy < Y1 - 12; gy += 36) {
+    const g = [gx + (r() - 0.5) * 18, gy + (r() - 0.5) * 12, 0.8 + r() * 0.5, (r() - 0.5) * 1.3, r() < 0.5 ? 1 : -1];
+    if (g[0] > 102) glyphs.push(g);
+  }
+  for (let j = 0; j < 3; j++) for (let x = 100 + j * 4.5; x < 954; x += 13.5) dots.push([x, Y1 + 6 + j * 9.5]);
+  for (let i = 0; i < 1500; i++) { const x = 6 + r() * 948, y = Y2 + 3 + r() * (Y3 - Y2); if (x > 90 || Math.abs(y - NAMES[2][1]) > 11) specks.push([x, y, 0.45 + r() * 0.8]); }
+  return { glyphs, dots, specks };
+})();
+function trace(top, bot) {
+  ctx.beginPath(); top.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  for (let i = bot.length - 1; i >= 0; i--) ctx.lineTo(bot[i][0], bot[i][1]);
+  ctx.closePath();
+}
+function strokePts(pts, color, lw, dash) {
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineJoin = 'round'; if (dash) ctx.setLineDash(dash);
+  ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); ctx.restore();
+}
+// s.crack, s.sink and s.red are how far the curves have given way.
+function ground(t, s) {
+  const top = surface(s.sink), tex = ink(0.2);
+  const wipe = (i, fn) => { const k = eio(seg(t, i * 0.25, 1.1 + i * 0.25)); if (k <= 0) return; ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W * k, H + RISE); ctx.clip(); fn(); ctx.restore(); };
+  wipe(2, () => {   // hashes
+    trace(E2, E3); ctx.fillStyle = css(tintOf('hash')); ctx.fill();
+    ctx.save(); ctx.clip(); ctx.fillStyle = tex; ctx.beginPath();
+    for (const [x, y, r] of TEX.specks) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
+    ctx.fill(); ctx.restore();
+  });
+  wipe(1, () => {   // lattices
+    trace(E1, E2); ctx.fillStyle = css(tintOf('latt')); ctx.fill();
+    ctx.save(); ctx.clip(); ctx.fillStyle = tex; ctx.beginPath();
+    for (const [x, y] of TEX.dots) { ctx.moveTo(x + 1.15, y); ctx.arc(x, y, 1.15, 0, TAU); }
+    ctx.fill(); ctx.restore();
+    strokePts(E2, ink(0.45), 0.9);
+  });
+  wipe(0, () => {   // elliptic curves, reddened and cracked when they give way
+    trace(top, E1); ctx.fillStyle = css(mix(tintOf('curve'), mix(C.vermilion, C.paper, 0.58), 0.9 * s.red)); ctx.fill();
+    ctx.save(); ctx.clip();
+    ctx.strokeStyle = css(mix(C.ink, C.vermilion, 0.7 * s.red), 0.2 + 0.1 * s.red);
+    for (const [x, y, sc, rot, flip] of TEX.glyphs) { ctx.save(); ctx.translate(x, y + 3 * s.sink); ctx.rotate(rot); ctx.scale(sc * flip, sc); ctx.lineWidth = 0.7 / sc; ctx.stroke(CURVE_GLYPH); ctx.restore(); }
+    CRACKS.forEach((c, i) => { const k = seg(s.crack, i * 0.04, 0.62 + i * 0.04); drawCrack(c, k, css(C.paper, 0.85), 3.4); drawCrack(c, k, 'rgba(29,39,56,0.85)', 1.3); });
+    ctx.restore();
+    strokePts(E1, ink(0.45), 0.9);
+    if (s.sink > 0) strokePts(surface(0), ink(0.36 * s.sink), 0.8, [4, 4]);   // where the ground stood
+    strokePts(top, ink(0.85), 1.4);
+  });
+  NAMES.forEach(([lines, y], i) => withAlpha(seg(t, 0.9 + i * 0.25, 1.3 + i * 0.25), () => {
+    lines.forEach((l, j) => text(l, 27, y + j * 12 + (i ? 0 : 4 * s.sink), `600 9.5px ${FONT.sans}`, ink(0.74), 'left', 'middle', 1.8));
+  }));
+}
+// Under the strata, as on the main map: nobody has dug to the bottom.
+function unsurveyed(t, lift) {
+  if (lift <= 0) return;
+  ctx.save(); trace(E3, E3.map(([x, y]) => [x, y + 72]));
+  const g = ctx.createLinearGradient(0, Y3, 0, Y3 + 66);
+  g.addColorStop(0, css(mix(C.paper2, C.ink, 0.1))); g.addColorStop(1, css(C.paper));
+  ctx.fillStyle = g; ctx.fill(); ctx.clip();
+  ctx.strokeStyle = ink(0.16); ctx.lineWidth = 0.7;
+  [5, 23.5, 42, 49, 56, 63].forEach((dy, j) => {   // hatching that thins out with depth
+    ctx.setLineDash([lerp(14, 3, j / 5), lerp(3, 12, j / 5)]);
+    ctx.beginPath(); ctx.moveTo(0, Y3 + dy); ctx.lineTo(W, Y3 + dy); ctx.stroke();
+  });
+  ctx.restore();
+  strokePts(E3, ink(0.45 * seg(lift, 0, 0.15)), 0.9);
+  text('UNSURVEYED', SCX + 1.5, Y3 + 15, `600 10.5px ${FONT.sans}`, ink(0.66 * seg(lift, 0.55, 0.9)), 'center', 'middle', 3);
+  text('no proof that any of these puzzles is hard', SCX, Y3 + 33, `italic 12.5px ${FONT.serif}`, ink(0.7 * seg(t, AT.rise + 2.0, AT.rise + 2.6)), 'center');
+}
+
+// --------------------------------------------------------------- the piers
+// Left to right; the last two are the small chains. sig is the stratum the
+// signature pile ends in. Every hash pile goes down to the hashes.
+const COINS = [['BTC', 112, 'curve'], ['ETH', 216, 'curve'], ['SOL', 320, 'curve'], ['XRP', 424, 'curve'], ['BNB', 528, 'curve'], ['DOGE', 632, 'curve'], ['ADA', 736, 'curve'], ['QRL', 858, 'hash'], ['ABEL', 910, 'latt']]
+  .map(([tk, x, sig], i) => (i < 7 ? { tk, x, sig, i, r: 23, leg: 16, pw: 8, deck: G - 38, half: 28 } : { tk, x, sig, i, r: 17, leg: 10, pw: 6, deck: G - 27, half: 20 }));
+// How deep a pile goes in each stratum; two rows for tags under the feet in the
+// hashes; and the height at which Bitcoin's hash pile snaps in the second what-if.
+const FOOT = { curve: G + 24, latt: Y1 + 17, hash: Y2 + 22 };
+const ROW_A = Y2 + 34, ROW_B = Y2 + 53, BREAK = Y2 + 6;
+// The opening: when each pier stands up, its coin drops, and its two piles are driven.
+const POP = (c) => 0.3 + (c.x / 960) * 0.9, DROP = (c) => 1.2 + c.i * 0.2, SIG_AT = (c) => 3.0 + c.i * 0.1, HASH_AT = (c) => 3.9 + c.i * 0.1;
+
+// A pile is driven in n blows from t0, over dur seconds. p is how far it has
+// gone, jolt shakes the pier at each blow, back is the small bounce at the end.
+function drive(t, t0, dur, n) {
+  const k = seg(t, t0, t0 + dur), u = k * n, i = Math.min(n - 1, Math.floor(u)), f = u - i, tau = t - t0 - dur;
+  return {
+    k, p: k >= 1 ? 1 : (i + eout(f)) / n,
+    jolt: k > 0 && k < 1 ? Math.sin(Math.PI * clamp(f * 2.5)) : 0,
+    back: tau > 0 ? 4.2 * Math.exp(-8 * tau) * Math.sin(24 * tau) : 0,
+  };
+}
+// A ring that spreads from a point and fades: something has just landed there.
+function ping(x, y, t, at, color) {
+  const k = seg(t, at, at + 0.6), r = lerp(4, 20, eout(k));
+  if (k <= 0 || k >= 1) return;
+  circle(x, y, r, null, css(C.card, 0.8 * (1 - k)), 3.4); circle(x, y, r, null, css(color, 1 - k), 1.5);
+}
+// A pile with its head at y0 and its point at y1. ghost turns it into the
+// dashed outline of a pile that is no longer used; glint, from 0 to 1, runs a
+// gleam down it.
+function pile(x, y0, y1, w, col, ghost = 0, glint = 0) {
+  if (y1 - y0 < 1.5) return;
+  const tip = Math.min(w * 0.95, y1 - y0);
+  const path = () => { ctx.beginPath(); ctx.moveTo(x - w / 2, y0); ctx.lineTo(x + w / 2, y0); ctx.lineTo(x + w / 2, y1 - tip); ctx.lineTo(x, y1); ctx.lineTo(x - w / 2, y1 - tip); ctx.closePath(); };
+  withAlpha(1 - ghost, () => {
+    path(); ctx.fillStyle = css(col); ctx.fill(); ctx.strokeStyle = ink(0.62); ctx.lineWidth = 0.9; ctx.stroke();
+    if (y1 - tip - y0 > 5) line(x - w / 2 + 2.2, y0 + 2, x - w / 2 + 2.2, y1 - tip - 1, 'rgba(255,255,255,0.3)', 1.1);
+    if (glint > 0 && glint < 1) { ctx.fillStyle = `rgba(255,255,255,${0.8 * Math.sin(Math.PI * glint)})`; ctx.fillRect(x - w / 2 + 0.6, lerp(y0 + 2, y1 - tip - 9, glint), w - 1.2, 9); }
+  });
+  withAlpha(ghost, () => { path(); ctx.fillStyle = css(col, 0.1); ctx.fill(); ctx.setLineDash([3, 2.4]); ctx.strokeStyle = ink(0.55); ctx.lineWidth = 0.9; ctx.stroke(); ctx.setLineDash([]); });
+}
+// Bitcoin's hash pile, snapped at BREAK by k: the shaft splits and reddens
+// above the break, and the foot is knocked aside.
+const SPLIT = crackLine(5, COINS[0].x - COINS[0].leg, BREAK, 30, -Math.PI / 2, { step: 4.5, wander: 0.9, branch: 0 });
+function snappedPile(x, y0, y1, w, col, k) {
+  const jag = [[-w / 2, 2.5], [-w / 6, -2.5], [w / 6, 2], [w / 2, -3]], tip = w * 0.95;
+  ctx.save(); ctx.strokeStyle = ink(0.62); ctx.lineWidth = 0.9;
+  ctx.save(); ctx.translate(x + 3.6 * k, BREAK + 2 * k); ctx.rotate(0.3 * k);
+  ctx.beginPath(); jag.forEach(([dx, dy], i) => (i ? ctx.lineTo(dx, dy) : ctx.moveTo(dx, dy)));
+  ctx.lineTo(w / 2, y1 - BREAK - tip); ctx.lineTo(0, y1 - BREAK); ctx.lineTo(-w / 2, y1 - BREAK - tip); ctx.closePath();
+  ctx.fillStyle = css(mix(col, C.vermilion, 0.7 * k)); ctx.fill(); ctx.stroke(); ctx.restore();
+  ctx.beginPath(); ctx.moveTo(x - w / 2, y0); ctx.lineTo(x + w / 2, y0);
+  for (let i = jag.length - 1; i >= 0; i--) ctx.lineTo(x + jag[i][0], BREAK + jag[i][1]);
+  ctx.closePath(); ctx.fillStyle = css(col); ctx.fill();
+  const g = ctx.createLinearGradient(0, BREAK - 36, 0, BREAK);
+  g.addColorStop(0, css(C.vermilion, 0)); g.addColorStop(1, css(C.vermilion, 0.7 * k));
+  ctx.fillStyle = g; ctx.fill(); ctx.stroke(); ctx.clip();
+  line(x - w / 2 + 2.2, y0 + 2, x - w / 2 + 2.2, BREAK - 38, 'rgba(255,255,255,0.3)', 1.1);
+  drawCrack(SPLIT, k, 'rgba(29,39,56,0.85)', 1);
+  ctx.restore();
+  // splinters
+  for (const [dx, dy, a] of [[-8, 4, 0.5], [9.5, -3, 1.2], [8, 9, 2.1]]) { ctx.save(); ctx.translate(x + dx * k, BREAK + dy * k); ctx.rotate(a); ctx.fillStyle = css(shade(col, 0.8), clamp(k * 1.5)); ctx.fillRect(-1.5, -0.9, 3, 1.8); ctx.restore(); }
+}
+// s.sinkOf(c) lowers a signature pile that ends in the curves; s.snap is the
+// break in Bitcoin's hash pile. Either way the deck tilts toward the bad pile.
+function pier(c, t, s) {
+  const pop = eback(seg(t, POP(c), POP(c) + 0.45));
+  if (pop <= 0) return;
+  const curve = c.sig === 'curve', base = lerp(G, c.deck + 5, pop), sink = s.sinkOf(c);
+  const ds = drive(t, SIG_AT(c), curve ? 0.5 : 0.6, curve ? 2 : 3), dh = drive(t, HASH_AT(c), 0.7, 3);
+  const dn = c.i < 2 ? drive(t, c.i ? AT.newEth : AT.newBtc, 0.8, 4) : null;
+  const hy = base + (c.i ? 0 : 4 * s.snap), sy = base + 6 * sink;
+  const tipH = lerp(G + 1, FOOT.hash, dh.p) - dh.back, tipS = lerp(G + 1, FOOT[c.sig], ds.p) - ds.back + 6 * sink;
+  // the hash pile, the signature pile, and for Bitcoin and Ethereum the new pile between them
+  if (!c.i && s.snap > 0) snappedPile(c.x - c.leg, hy, tipH, c.pw, BLOCK.hash.color, s.snap); else pile(c.x - c.leg, hy, tipH, c.pw, BLOCK.hash.color);
+  // (at the start of beat 5 a gleam runs down each large chain's signature pile: still the old lock)
+  pile(c.x + c.leg, sy, tipS, c.pw, BLOCK[c.sig].color, dn ? seg(dn.k, 0.7, 1) : 0, curve ? seg(t, T.b5 + 0.5 + c.i * 0.1, T.b5 + 1.0 + c.i * 0.1) : 0);
+  if (dn && dn.k > 0) pile(c.x, base, lerp(base + 3, FOOT.hash, dn.p) - dn.back, c.pw, BLOCK.hash.color);
+  // the deck, and the coin that drops onto it
+  const land = DROP(c) + 0.3, dk = seg(t, DROP(c), DROP(c) + 0.42);
+  const jolt = 1.5 * (ds.jolt + dh.jolt + (dn ? dn.jolt : 0)) + 2 * hump(t, land, land + 0.22);
+  ctx.save(); ctx.translate(c.x, (hy + sy) / 2 + jolt); ctx.rotate(Math.atan2(sy - hy, 2 * c.leg));
+  shadowOn(1.5, 2, 0.16); fillRR(-c.half, -5, c.half * 2, 5, 1.5, '#6F5539'); shadowOff();
+  fillRR(-c.half, -5, c.half * 2, 5, 1.5, null, ink(0.6), 0.8);
+  if (dk > 0) {
+    const up = dk < 0.72 ? 170 * (1 - (dk / 0.72) ** 2) : 6 * Math.sin((Math.PI * (dk - 0.72)) / 0.28);
+    coin(0, -5 - c.r - up, c.r, c.tk, { gray: sink, alpha: seg(c.deck - c.r - up, 84, 112) });
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- the tags
+const LBL = `500 9.5px ${FONT.sans}`, VAL = `600 9.5px ${FONT.sans}`, NOTE = `italic 11px ${FONT.serif}`;
+// A paper tag centred on y, with its left edge at x (or its middle, with
+// o.mid). parts are [text, font, colour] on one line. o.under lets down a
+// second compartment with lines of note text; o.strike strikes the tag out.
+function tag(x, y, parts, a, o = {}) {
+  if (a <= 0) return;
+  const { mid = false, under = [], uk = 0, strike = 0 } = o;
+  const ws = parts.map(([s, f]) => textW(s, f)), w = Math.max(ws.reduce((p, q) => p + q, 0), ...under.map((l) => textW(l, NOTE))) + 11;
+  const x0 = mid ? x - w / 2 : x, h2 = (under.length * 12 + 3) * eout(clamp(uk));
+  ctx.save(); ctx.globalAlpha *= clamp(a); ctx.translate(0, (1 - eout(clamp(a))) * 4);
+  shadowOn(1.5, 2, 0.14); fillRR(x0, y - 8, w, 16 + h2, 2, C.card); shadowOff();
+  fillRR(x0, y - 8, w, 16 + h2, 2, null, ink(0.5), 0.8);
+  let cx = x0 + 5.5; parts.forEach(([s, f, col], i) => { text(s, cx, y + 0.5, f, col || C.ink, 'left'); cx += ws[i]; });
+  if (h2 > 0) {
+    ctx.save(); ctx.beginPath(); ctx.rect(x0, y + 8, w, h2); ctx.clip();
+    line(x0 + 4, y + 8.5, x0 + w - 4, y + 8.5, ink(0.25), 0.6);
+    under.forEach((l, i) => text(l, x0 + 5.5, y + 15.5 + i * 12, NOTE, ink(0.84), 'left'));
+    ctx.restore();
+  }
+  if (strike > 0) line(x0 + 4, y + 1.5, x0 + 4 + (w - 8) * strike, y - 0.5, css(C.vermilion, 0.9), 1.5);
+  ctx.restore();
+}
+// What the first three sign and hash with, at the foot of each pile, until the
+// new piles are driven. Under Ethereum and Solana a note comes down while the
+// curves are broken.
+const SPEC = [['secp256k1', 'SHA-256'], ['secp256k1', 'Keccak-256', ['any account that', 'has ever sent'], AT.eth], ['Ed25519', 'SHA-256', ['the address', 'is the key'], AT.sol]];
+function footTags(t, s) {
+  const out = 1 - seg(t, T.b6 + 0.1, T.b6 + 0.6);
+  SPEC.forEach(([sig, hash, note, at], i) => {
+    const c = COINS[i];
+    tag(c.x - 7, FOOT.curve + 13 + 6 * s.sinkOf(c), [['signs: ', LBL, ink(0.62)], [sig, VAL]], seg(t, 5.6 + i * 0.2, 5.9 + i * 0.2) * out,
+      note ? { under: note, uk: seg(t, at, at + 0.45) * (1 - seg(t, AT.heal, AT.heal + 0.5)) } : {});
+    tag(c.x - 38, ROW_A, [['hash: ', LBL, ink(0.62)], [hash, VAL]], seg(t, 6.3 + i * 0.2, 6.6 + i * 0.2) * out);
+  });
+}
+// The second what-if, around Bitcoin's hash pile: what a break would cost, and the repair.
+function brokenHash(t) {
+  const x = COINS[0].x - COINS[0].leg, out = 1 - seg(t, T.b5, T.b5 + 0.5);
+  if (out <= 0) return;
+  ping(x, BREAK, t, AT.snap, C.vermilion);
+  [['mining', AT.mining, Y2 - 11], ['history', AT.history, Y2 + 9]].forEach(([name, at, y]) => {
+    const a = seg(t, at, at + 0.35) * out;
+    withAlpha(a, () => line(x + 8, BREAK + (y < BREAK ? -2 : 2), 127, y, ink(0.5), 0.8));
+    tag(128, y, [[name, NOTE]], a);
+  });
+  const k = seg(t, AT.fork, AT.fork + 0.35);   // the fork: a patch over the break
+  if (k <= 0) return;
+  const sc = lerp(1.6, 1, eout(k));
+  ctx.save(); ctx.translate(x, BREAK); ctx.scale(sc, sc); ctx.globalAlpha *= clamp(k * 2) * out;
+  shadowOn(1.5, 2, 0.16); fillRR(-21, -8, 42, 16, 2.5, C.card); shadowOff();
+  fillRR(-21, -8, 42, 16, 2.5, null, css(C.green), 1.2);
+  ctx.setLineDash([2, 2]); fillRR(-18.5, -5.5, 37, 11, 1.5, null, css(C.green, 0.6), 0.7); ctx.setLineDash([]);
+  text('FORK', 1, 0.5, `700 9px ${FONT.sans}`, css(shade(C.green, 0.7)), 'center', 'middle', 2);
+  ctx.restore();
+}
+// The small chains that never signed with curves: a gold ring, drawn behind
+// their piers, and then what each has stood on from the start.
+const RING = (() => { const q = COINS[7], a = COINS[8]; return { x: q.x - q.r - 7, y: q.deck - 2 * q.r - 6, w: a.x - q.x + 2 * q.r + 14, h: 2 * q.r + 18 }; })();
+function smallRing(t) {
+  const k = eio(seg(t, AT.ring, AT.ring + 0.8)), out = 1 - seg(t, T.b6, T.b6 + 0.5), { x, y, w, h } = RING, per = 2 * (w - h) + Math.PI * h;
+  if (k <= 0 || out <= 0) return;
+  ctx.save(); ctx.globalAlpha *= out; rr(x, y, w, h, h / 2);
+  ctx.fillStyle = css(C.gold, 0.13 * seg(k, 0.6, 1)); ctx.fill();
+  ctx.setLineDash([per * k, per]); ctx.strokeStyle = css(C.gold); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.stroke(); ctx.restore();
+}
+function smallChains(t) {
+  const out = 1 - seg(t, T.b6, T.b6 + 0.5);
+  if (t < AT.ring || out <= 0) return;
+  withAlpha(out, () => {
+    [[COINS[7], 180, 'hash-based since 2018', AT.qrl], [COINS[8], 162, 'lattice-based since 2022', AT.abel]].forEach(([c, y, s, at]) => {
+      withAlpha(seg(t, at, at + 0.4), () => {
+        text(s, c.x - 7, y, `italic 11.5px ${FONT.serif}`, ink(0.84), 'right');
+        line(c.x - 4, y, c.x, y, ink(0.5), 0.8); line(c.x, y, c.x, RING.y - 3, ink(0.5), 0.8);
+      });
+      ping(c.x + c.leg, FOOT[c.sig], t, at, C.gold);   // the foot of its signature pile
+    });
+    withAlpha(seg(t, AT.sum, AT.sum + 0.5), () => text('every chain built this way, together: under $200 million', 927, 134, `italic 14px ${FONT.serif}`, C.ink, 'right'));
+  });
+}
+// What Bitcoin's and Ethereum's developers proposed, under the new piles.
+function proposals(t) {
+  const out = 1 - seg(t, T.b7 + 0.1, T.b7 + 0.6), on = (at) => seg(t, at, at + 0.35), b = COINS[0], e = COINS[1];
+  ping(b.x, FOOT.hash, t, AT.newBtc + 0.8, C.gold); ping(e.x, FOOT.hash, t, AT.newEth + 0.8, C.gold);
+  tag(b.x, ROW_A, [['proposed 7 Dec 2026', NOTE]], on(AT.newBtc + 1.0) * out, { mid: true });
+  tag(e.x, ROW_A, [['planned for 2027', NOTE]], on(AT.newEth + 1.0) * out, { mid: true });
+  tag((b.x + e.x) / 2, ROW_B, [['signatures from hashes', `italic 11.5px ${FONT.serif}`]], on(AT.same) * out, { mid: true });
+  tag(b.x + 44, Y1 + 15, [['lattices', NOTE]], on(AT.passed), { mid: true, strike: seg(t, AT.passed + 0.3, AT.passed + 0.7) });
+}
+// Both chains on the same stratum: a gold strip under their feet.
+function oneBet(t) {
+  const k = eio(seg(t, AT.bet, AT.bet + 1.0));
+  if (k <= 0) return;
+  const x0 = COINS[0].x - 32, full = COINS[1].x - COINS[0].x + 52, w = full * k, y = ROW_A - 9.5, h = 19;
+  shadowOn(1.5, 2, 0.16); fillRR(x0, y, w, h, 2.5, css(mix(C.gold, '#F4E6BC', 0.25))); shadowOff();
+  fillRR(x0, y, w, h, 2.5, null, css(shade(C.gold, 0.66)), 1);
+  if (w > 8) fillRR(x0 + 2.5, y + 2.5, w - 5, h - 5, 1.5, null, 'rgba(255,255,255,0.5)', 0.7);
+  withAlpha(seg(k, 0.75, 1), () => text('ONE BET', x0 + full / 2 + 1.3, y + h / 2 + 0.5, `700 11.5px ${FONT.sans}`, C.ink, 'center', 'middle', 2.6));
+}
+
+// ---------------------------------------------------------------- the card
+// Bitcoin's supply as one bar: what is already exposed, and what a hash still hides.
+function supplyCard(t) {
+  const k = seg(t, AT.card, AT.card + 0.5) * (1 - seg(t, T.b4, T.b4 + 0.4));
+  panel(250, 90, 560, 94, 'BITCOIN’S SUPPLY', k, () => {
+    const x0 = 15, y0 = 48, bw = 530, bh = 18, open = (bw * 7.2) / 20.1, early = (bw * 1.7) / 20.1;
+    const grow = eio(seg(t, AT.card + 0.4, AT.card + 1.3)), first = seg(t, AT.early, AT.early + 0.4), rest = eio(seg(t, AT.rest, AT.rest + 0.8));
+    const red = css(shade(C.vermilion, 0.62));
+    ctx.save(); rr(x0, y0, bw, bh, 2); ctx.fillStyle = css(C.paper); ctx.fill(); ctx.clip();
+    ctx.fillStyle = css(mix(BLOCK.hash.color, C.card, 0.45)); ctx.fillRect(x0 + open, y0, (bw - open) * rest, bh);
+    ctx.fillStyle = css(mix(C.vermilion, C.card, 0.3)); ctx.fillRect(x0, y0, open * grow, bh);
+    ctx.fillStyle = css(shade(C.vermilion, 0.72), first); ctx.fillRect(x0, y0, early, bh);
+    ctx.restore();
+    fillRR(x0, y0, bw, bh, 2, null, ink(0.6), 0.9);
+    if (grow >= 1) line(x0 + open, y0, x0 + open, y0 + bh, ink(0.6), 0.9);
+    withAlpha(seg(t, AT.card + 0.6, AT.card + 1.1), () => text('about 7.2 million of 20.1 million BTC: the key is already on the chain (36%)', x0, 37, `italic 13px ${FONT.serif}`, red));
+    withAlpha(first, () => {
+      line(x0 + early, y0, x0 + early, y0 + bh, ink(0.6), 0.9);
+      ctx.strokeStyle = red; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(x0 + 0.5, y0 + bh + 2); ctx.lineTo(x0 + 0.5, y0 + bh + 5); ctx.lineTo(x0 + early - 0.5, y0 + bh + 5); ctx.lineTo(x0 + early - 0.5, y0 + bh + 2); ctx.stroke();
+      text('1.7 million: the earliest coins', x0, y0 + bh + 14.5, `italic 11.5px ${FONT.serif}`, red);
+    });
+    withAlpha(seg(rest, 0.5, 1), () => text('hidden behind a hash until spent', x0 + open + (bw - open) / 2, y0 + bh / 2 + 0.5, `italic 11.5px ${FONT.serif}`, ink(0.86), 'center'));
+  });
+}
+
+// ------------------------------------------------------------------ scene
+function scene(t) {
+  const heal = eio(seg(t, AT.heal, AT.heal + 1.0));
+  const s = {
+    crack: seg(t, AT.give, AT.give + 0.9) * (1 - heal),
+    sink: eio(seg(t, AT.give + 0.2, AT.give + 1.2)) * (1 - heal),
+    red: seg(t, AT.give + 0.1, AT.give + 1.4) * (1 - heal),
+    // the piers go over one after another, left to right
+    sinkOf: (c) => (c.sig === 'curve' ? eio(seg(t, AT.give + 0.2 + c.i * 0.06, AT.give + 1.0 + c.i * 0.06)) * (1 - heal) : 0),
+    snap: eio(seg(t, AT.snap, AT.snap + 0.4)) * (1 - eio(seg(t, AT.fork + 0.2, AT.fork + 0.8))),
+  };
+  // the picture, which the last beat lifts to show what is under the strata
+  const lift = eio(seg(t, AT.rise, AT.rise + 2.0));
+  ctx.save(); ctx.translate(0, -RISE * lift);
+  ground(t, s);
+  unsurveyed(t, lift);
+  oneBet(t); smallRing(t);
+  COINS.forEach((c) => pier(c, t, s));
+  footTags(t, s); brokenHash(t); proposals(t); smallChains(t);
+  ctx.restore();
+  // each what-if is stamped as one, and the stamp is lifted off again when it is wound back
+  const off1 = seg(t, T.b4, T.b4 + 0.4), off2 = seg(t, T.b5, T.b5 + 0.4);
+  claimStamp(84, 108, 'whatif', { k: seg(t, AT.whatIf, AT.whatIf + 0.4) - 0.6 * off1, alpha: 1 - off1, angle: -0.08, size: 13 });
+  supplyCard(t);
+  claimStamp(84, 108, 'whatif', { k: seg(t, AT.whatIf2, AT.whatIf2 + 0.4) - 0.6 * off2, alpha: 1 - off2, angle: -0.05, size: 13 });
+  withAlpha(seg(t, AT.moral, AT.moral + 0.6) * (1 - off2), () => text('a hash can be replaced; coins that are gone cannot be put back', 146, 109, `italic 14px ${FONT.serif}`, ink(0.82), 'left'));
+}
+
+runSheet({
+  sheet: 7, title: 'Money on it', captions: CAPTIONS, dur: T.dur, mood: 'drive', scene,
+  cues: [
+    [SIG_AT(COINS[0]) + 0.5, 'thud'], [HASH_AT(COINS[0]) + 0.7, 'thud'], [HASH_AT(COINS[8]) + 0.7, 'thud'], ...[5.6, 5.8, 6.0, 6.3, 6.5, 6.7].map((at) => [at, 'tick']),
+    [AT.whatIf + 0.15, 'stamp'], [AT.give, 'crack'], [AT.card + 0.7, 'tick'], [AT.early, 'tick'],
+    [AT.rest + 0.4, 'tick'], [AT.eth, 'tick'], [AT.sol, 'tick'],
+    [AT.heal + 0.5, 'chime'], [AT.whatIf2 + 0.15, 'stamp'], [AT.snap, 'crack'], [AT.mining, 'tick'], [AT.history, 'tick'], [AT.fork + 0.2, 'chime'], [AT.moral, 'tick'],
+    [AT.qrl, 'tick'], [AT.abel, 'tick'], [AT.sum, 'tick'],
+    [AT.newBtc + 0.8, 'thud'], [AT.newEth + 0.8, 'thud'], [AT.newBtc + 1.0, 'tick'], [AT.newEth + 1.0, 'tick'], [AT.same, 'tick'], [AT.passed, 'tick'],
+    [AT.bet + 0.8, 'tick'],
+  ],
+});
+</script>
+</body>
+</html>

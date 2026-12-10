@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Counterfoil · Frontispiece</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 600px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="engine.js"></script>
+<script>
+'use strict';
+// Frontispiece. The name: a cheque leaves and its counterfoil stays as the
+// record; a tally stick split in two, whose halves must match. Then the four
+// building blocks, none of which rests on a hard math problem.
+
+const T = { b2: 5.0, b3: 10.2, dur: 15.6 };
+const CAPTIONS = [
+  [0, 'A cheque goes out. Its counterfoil stays behind as the record.'],
+  [T.b2, 'Like a tally stick split in two, the halves must match as proof.'],
+  [T.b3, 'Counterfoil builds a ledger on that idea, with no hard math problem in it.'],
+];
+
+// The title page has its own heading instead of a plate number.
+plateChrome = function (meta, t, capAlpha) {
+  ctx.strokeStyle = ink(0.4); ctx.lineWidth = 0.7; ctx.strokeRect(9.5, 9.5, W - 19, H - 19);
+  ctx.strokeStyle = ink(0.85); ctx.lineWidth = 1.6; ctx.strokeRect(14, 14, W - 28, H - 28);
+  for (const [x, y] of [[14, 14], [W - 14, 14], [14, H - 14], [W - 14, H - 14]]) { circle(x, y, 7.5, C.paper, ink(0.85), 1.2); guilloche(x, y, 5.5, ink(0.6)); }
+  text('COUNTERFOIL', W / 2 + 7, 64, `400 40px ${FONT.didot}`, C.ink, 'center', 'middle', 14);
+  text('a ledger that relies on no hard math problem', W / 2, 101, `italic 17px ${FONT.serif}`, ink(0.72), 'center');
+  line(W / 2 - 150, 121, W / 2 - 12, 121, ink(0.4), 0.8); line(W / 2 + 12, 121, W / 2 + 150, 121, ink(0.4), 0.8);
+  ctx.save(); ctx.translate(W / 2, 121); ctx.rotate(Math.PI / 4); ctx.fillStyle = C.vermilion; ctx.fillRect(-3.5, -3.5, 7, 7); ctx.restore();
+  const caps = meta.captions;
+  let cur = 0; caps.forEach(([s], i) => { if (t >= s) cur = i; });
+  const [s, msg] = caps[cur];
+  const next = cur + 1 < caps.length ? caps[cur + 1][0] : Infinity;
+  const a = capAlpha ?? (t < 0.3 && cur === 0 ? 1 : Math.min(seg(t, s, s + 0.3), 1 - seg(t, next - 0.25, next)));
+  withAlpha(a, () => text(msg, W / 2, H - 39, `18px ${FONT.serif}`, C.ink, 'center'));
+  for (let i = 0; i < caps.length; i++) circle(W / 2 - 14 + i * 14, H - 20, 3, i === cur ? C.ink : ink(0.22));
+};
+
+// ------------------------------------------------------- the chequebook
+const BOOK = { x: 86, y: 162, stub: 116, cheque: 282, h: 138 };
+function chequebook(t) {
+  const { x, y, stub, cheque, h } = BOOK;
+  // cover and the pages under the top one
+  shadowOn(3, 4, 0.2); fillRR(x - 14, y - 14, stub + cheque + 28, h + 30, 6, C.tealDeep); shadowOff();
+  fillRR(x - 14, y - 14, stub + cheque + 28, h + 30, 6, null, ink(0.55), 1);
+  for (let k = 3; k >= 1; k--) fillRR(x + k * 1.5, y + k * 2, stub + cheque, h, 2, C.card, ink(0.25), 0.6);
+  // counterfoil, always there
+  ctx.save(); ctx.translate(x, y); chequeFace(stub, h, { stub: true, reveal: seg(t, 0.9, 1.3) }); ctx.restore();
+  // the cheque: written, torn off, sent away
+  const tear = eio(seg(t, 2.2, 2.8)), fly = seg(t, 2.8, 4.0);
+  const back = seg(t, T.b3 + 0.2, T.b3 + 1.4);
+  if (fly < 1) {
+    ctx.save();
+    const e = eio(fly), sc = lerp(1, 0.12, e);
+    ctx.translate(lerp(x + stub + 6 * tear, 905, e), lerp(y - 4 * tear, 146, e) - 10 * Math.sin(Math.PI * fly));
+    ctx.rotate(-0.04 * tear + 0.35 * Math.sin(Math.PI * fly)); ctx.scale(sc, sc);
+    ctx.globalAlpha *= 1 - seg(fly, 0.75, 1);
+    chequeFace(cheque, h, { reveal: seg(t, 0.6, 2.0) });
+    ctx.restore();
+  } else if (back <= 0) {
+    ctx.save(); ctx.setLineDash([3, 4]); fillRR(x + stub + 3, y + 3, cheque - 6, h - 6, 2, null, ink(0.35), 1); ctx.restore();
+    withAlpha(seg(t, 4.0, 4.4) * (1 - seg(t, T.b3, T.b3 + 0.3)), () => text('sent', x + stub + cheque / 2, y + h / 2, `italic 15px ${FONT.serif}`, ink(0.45), 'center'));
+  }
+  // the receipt comes back and fits the counterfoil
+  if (back > 0) {
+    const e = eout(back);
+    ctx.save(); ctx.translate(x + stub + 300 * (1 - e), y - 90 * (1 - e)); ctx.rotate(0.3 * (1 - e));
+    fillRR(0, 0, cheque, h, 2, C.card, ink(0.55), 0.9);
+    text('RECEIPT', 14, 22, `600 10px ${FONT.sans}`, ink(0.7), 'left', 'middle', 1.5);
+    text('No. 7  ·  Bob  ·  25.00', 14, 54, `600 14px ${FONT.sans}`, '#27406B');
+    text('applied', 14, 84, `italic 15px ${FONT.serif}`, C.green);
+    checkMark(80, 83, 1.3, C.green, 2.2);
+    ctx.restore();
+  }
+  // perforation, glowing as the halves meet again
+  const glow = hump(t, T.b3 + 1.3, T.b3 + 2.6);
+  ctx.save(); ctx.strokeStyle = css(mix(C.ink, C.green, glow)); ctx.lineWidth = 1 + 1.5 * glow; ctx.setLineDash([2.2, 2.6]);
+  ctx.beginPath(); ctx.moveTo(x + stub, y + 3); ctx.lineTo(x + stub, y + h - 3); ctx.stroke(); ctx.restore();
+  const ok = seg(t, T.b3 + 1.4, T.b3 + 1.7);
+  if (ok > 0) badge(x + stub, y - 4, eback(ok) * (1 - seg(t, T.dur - 1.0, T.dur - 0.9)), C.green, 'check');
+  withAlpha(win(t, 1.4, T.b2 - 0.2, 0.3), () => callout(['counterfoil', 'kept as the record'], 34, y + h + 30, [[x + stub / 2, y + h - 8]]));
+}
+
+function inkwell(x, y) {
+  shadowOn(2, 3, 0.2);
+  ctx.beginPath(); ctx.moveTo(x - 20, y + 22); ctx.lineTo(x - 15, y); ctx.lineTo(x + 15, y); ctx.lineTo(x + 20, y + 22); ctx.closePath();
+  ctx.fillStyle = '#2B3340'; ctx.fill(); shadowOff();
+  fillRR(x - 9, y - 7, 18, 8, 2, '#3A4250'); fillRR(x - 22, y + 20, 44, 6, 2, '#1F252E');
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x - 10, y + 5); ctx.lineTo(x - 12, y + 16); ctx.stroke();
+}
+// A quill pen with its nib at (x, y).
+function quill(x, y, a) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+  shadowOn(2, 3, 0.18);
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(10, -60, 34, -118); ctx.quadraticCurveTo(14, -70, 3, -4); ctx.closePath();
+  ctx.fillStyle = '#F4EFE4'; ctx.fill(); shadowOff();
+  ctx.strokeStyle = ink(0.5); ctx.lineWidth = 0.8; ctx.stroke();
+  ctx.strokeStyle = ink(0.25); ctx.lineWidth = 0.6;
+  for (let k = 1; k < 9; k++) { const u = k / 9; ctx.beginPath(); ctx.moveTo(4 + 22 * u, -8 - 100 * u); ctx.lineTo(18 + 20 * u, -14 - 96 * u); ctx.stroke(); }
+  line(1, -2, 28, -108, ink(0.55), 1);
+  ctx.fillStyle = '#1D2738'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-1, -7); ctx.lineTo(4, -6); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+// -------------------------------------------------------- the tally stick
+const STICK = { x: 548, y: 270, w: 336, h: 36 };
+const NOTCH = [64, 112, 150, 188, 252, 300];
+function stickHalf(x, y, w, h, top) {
+  shadowOn(2, 3, 0.2);
+  ctx.beginPath();
+  if (top) { ctx.moveTo(x, y + h); ctx.lineTo(x, y + 6); ctx.quadraticCurveTo(x, y, x + 8, y); ctx.lineTo(x + w - 18, y); ctx.lineTo(x + w, y + h * 0.5); ctx.lineTo(x + w, y + h); }
+  else { ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h * 0.5); ctx.lineTo(x + w - 18, y + h); ctx.lineTo(x + 8, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - 6); }
+  ctx.closePath(); ctx.fillStyle = top ? '#C9A46A' : '#BE9860'; ctx.fill(); shadowOff();
+  ctx.strokeStyle = ink(0.5); ctx.lineWidth = 0.9; ctx.stroke();
+  ctx.save(); ctx.clip();
+  ctx.strokeStyle = 'rgba(110,74,36,0.35)'; ctx.lineWidth = 0.7;
+  for (let k = 0; k < 4; k++) { ctx.beginPath(); for (let u = 0; u <= w; u += 6) { const v = y + 4 + k * (h / 4) + 1.5 * Math.sin(u * 0.05 + k * 1.7); u ? ctx.lineTo(x + u, v) : ctx.moveTo(x + u, v); } ctx.stroke(); }
+  ctx.restore();
+}
+function notches(x, y, h, n, top) {
+  for (let i = 0; i < n; i++) {
+    const nx = x + NOTCH[i], big = i < 2;
+    ctx.fillStyle = '#5E4022';
+    if (top) { ctx.beginPath(); ctx.moveTo(nx - (big ? 7 : 4), y); ctx.lineTo(nx, y + (big ? 12 : 8)); ctx.lineTo(nx + (big ? 7 : 4), y); ctx.closePath(); ctx.fill(); }
+    line(nx, top ? y + (big ? 12 : 8) : y, nx, top ? y + h : y + h * 0.7, 'rgba(94,64,34,0.75)', 1.2);
+  }
+}
+function tally(t) {
+  const { x, y, w, h } = STICK;
+  const cut = seg(t, T.b2 + 0.3, T.b2 + 1.6), n = Math.floor(cut * NOTCH.length + 0.0001);
+  const split = seg(t, T.b2 + 1.8, T.b2 + 2.4);
+  const apart = eio(seg(t, T.b2 + 2.4, T.b2 + 3.2)) * (1 - eio(seg(t, T.b3 - 1.6, T.b3 - 0.6)));
+  const gap = 70 * apart, slide = 26 * apart;
+  const ok = seg(t, T.b3 - 0.5, T.b3 - 0.2);
+  // top half and bottom half; the split line appears as a crack first
+  stickHalf(x - slide, y - gap, w, h / 2, true);
+  notches(x - slide, y - gap, h / 2, n, true);
+  stickHalf(x + slide, y + h / 2 + gap, w, h / 2, false);
+  notches(x + slide, y + h / 2 + gap, h / 2, n, false);
+  if (split > 0 && apart < 0.02) { ctx.save(); ctx.strokeStyle = '#4A321A'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(x + w, y + h / 2); ctx.lineTo(x + w - w * split, y + h / 2); ctx.stroke(); ctx.restore(); }
+  withAlpha(apart, () => {
+    text('one half each', x + w / 2, y + h / 2, `italic 15px ${FONT.serif}`, ink(0.6), 'center');
+  });
+  withAlpha(1 - seg(t, T.b2 + 0.3, T.b2 + 0.6) + seg(t, T.b3 + 0.4, T.b3 + 0.8) * 0, () => text('a tally stick', x + w / 2, y + h + 26, `italic 14px ${FONT.serif}`, ink(0.6), 'center'));
+  withAlpha(seg(t, T.b2 + 0.4, T.b2 + 0.8) * (1 - seg(t, T.b2 + 2.0, T.b2 + 2.3)), () => text('notches record the amount', x + w / 2, y + h + 28, `italic 14px ${FONT.serif}`, ink(0.65), 'center'));
+  if (ok > 0) {
+    badge(x + w + 2, y + h / 2, eback(ok) * (1 - seg(t, T.dur - 1.0, T.dur - 0.9)), C.green, 'check');
+    withAlpha(ok * (1 - seg(t, T.dur - 1.0, T.dur - 0.9)), () => text('the notches line up', x + w / 2, y + h + 28, `italic 14px ${FONT.serif}`, C.green, 'center'));
+  }
+}
+
+// ------------------------------------------------- the four building blocks
+const EMBLEMS = [
+  ['ONE-TIME PADS', 'secrecy', (x, y) => { reel(x, y, 15, { turn: 0.4 }); }],
+  ['WEGMAN–CARTER', 'authenticity', (x, y) => { waxSeal(x, y, 13); }],
+  ['SHAMIR SHARING', 'splitting secrets', (x, y) => {
+    ctx.save(); ctx.strokeStyle = C.indigo; ctx.lineWidth = 1.6; ctx.beginPath();
+    for (let u = -16; u <= 16; u += 2) { const v = 6 - 0.045 * u * u + 0.12 * u; u === -16 ? ctx.moveTo(x + u, y + v) : ctx.lineTo(x + u, y + v); } ctx.stroke(); ctx.restore();
+    for (const u of [-10, -2, 7]) circle(x + u, y + 6 - 0.045 * u * u + 0.12 * u, 2.6, C.vermilion);
+  }],
+  ['SIGNATURE-FREE BFT', 'agreement', (x, y) => {
+    const pts = [[-11, -9], [11, -9], [11, 9], [-11, 9]];
+    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) line(x + pts[i][0], y + pts[i][1], x + pts[j][0], y + pts[j][1], ink(0.45), 1);
+    for (const [u, v] of pts) circle(x + u, y + v, 4, C.navy, '#FBF6EA', 1);
+  }],
+];
+function emblems(t) {
+  EMBLEMS.forEach(([name, what, icon], i) => {
+    const x = 150 + i * 220, y = 446;
+    const lit = seg(t, T.b3 + 0.8 + i * 0.45, T.b3 + 1.2 + i * 0.45) * (1 - seg(t, T.dur - 1.0, T.dur - 0.9));
+    shadowOn(2, 3, 0.14); circle(x, y, 30, C.card); shadowOff();
+    circle(x, y, 30, null, ink(0.5), 1);
+    guilloche(x, y, 26, css(C.teal, 0.25));
+    circle(x, y, 21, C.card);
+    if (lit > 0) circle(x, y, 32, null, css(C.gold, lit), 2.6);
+    icon(x, y);
+    text(name, x, y + 44, `600 11px ${FONT.sans}`, C.ink, 'center', 'middle', 1.4);
+    text(what, x, y + 60, `italic 13px ${FONT.serif}`, ink(0.62), 'center');
+  });
+}
+
+const DESK_TAPE = new Tape([[118, 372], [890, 372]], 18, 31);
+function scene(t) {
+  DESK_TAPE.draw(0, 0, { reveal: 1 });
+  reel(108, 372, 20, { turn: t * 0.4 });
+  chequebook(t);
+  tally(t);
+  emblems(t);
+}
+
+runPlate({ plate: 0, title: 'Counterfoil', captions: CAPTIONS, dur: T.dur, scene });
+</script>
+</body>
+</html>

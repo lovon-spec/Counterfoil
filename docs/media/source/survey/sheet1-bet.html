@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Survey · Sheet I · Every lock is a bet</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 540px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>window.PLATE = { H: 540, FPS: 30 };</script>
+<script src="../engine.js"></script>
+<script src="kit.js"></script>
+<script src="world.js"></script>
+<script>
+'use strict';
+// Sheet I. What a lock is made of: a puzzle that is easy one way and hard the
+// other. The Solver finds the factors of a small number by trying; a real key
+// is beyond trying. Nobody has proved it must stay that way, so a lock is a bet.
+
+const T = { b2: 5.8, b3: 11.8, b4: 18.4, b5: 26.0, b6: 32.6, b7: 38.6, dur: 45.0 };
+const CAPTIONS = [
+  [0, 'A lock lets two people keep a secret, or prove who they are, while everyone else looks on.'],
+  [T.b2, 'Most locks are built from a puzzle that is easy to do and hard to undo.'],
+  [T.b3, 'Multiplying two primes takes a moment. Finding them again from the answer takes a search.'],
+  [T.b4, 'A real key is a number 617 digits long. The best known method would keep the largest computers busy for millions of years.'],
+  [T.b5, 'But nobody has ever proved these puzzles are hard. We only know that no one has published a shortcut.'],
+  [T.b6, 'So every lock is a bet: that no person, and no machine, will ever find one.'],
+  [T.b7, 'This survey maps the bets: what stands on each, and how firm each one looked in December 2026.'],
+];
+
+const FLOOR = 440;
+const CARD = { x: 250, y: 96, w: 460, h: 128 };
+const PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53];
+const FOUND = T.b3 + 1.2 + (PRIMES.length - 1) * 0.2 + 0.25;
+// RSA-2048, the largest of the RSA challenge numbers: 617 digits, never factored.
+const N2048 = '2519590847565789349402718324004839857142928212620403202777713783604366202070759555626401852588078440691829064124951508218929855914917618450280848912007284499268739280728777673597141834727026189637501497182469116507761337985909570009733045974880842840179742910064245869181719511874612151517265463228221686998754918242243363725908514186546204357679842338718477444792073993423658482382428119816381501067481045166037730605620161967625613384414360383390441495263443219011465754445417842402092461651572335077870774981712577246796292638635637328991215483143816789988504044536402352738195137863656439121201039712282212072035';
+
+// ----------------------------------------------------------------- street
+function street(a) {
+  if (a <= 0) return;
+  withLayer(a, () => {
+    building(40, FLOOR, 150, 92, { kind: 'house', color: '#E8DEC8', seed: 3 });
+    building(216, FLOOR, 66, 118, { kind: 'block', color: '#E6DBC2', seed: 8 });
+    building(300, FLOOR, 92, 74, { kind: 'block', color: '#EADFC8', seed: 11 });
+    building(532, FLOOR, 76, 100, { kind: 'block', color: '#E6DBC2', seed: 14 });
+    building(628, FLOOR, 62, 68, { kind: 'block', color: '#EADFC8', seed: 17 });
+    building(748, FLOOR, 170, 100, { kind: 'bank', color: '#E6DCC6', seed: 5 });
+  });
+}
+function strongbox(x, y, s, open) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  shadowOn(2, 3, 0.2); fillRR(-17, 0, 34, 22, 2, '#5E4A36'); shadowOff();
+  fillRR(-17, 0, 34, 22, 2, null, ink(0.6), 0.9);
+  fillRR(-17, 6, 34, 2.5, 0, css(C.brass));
+  line(-10, 0, -10, 22, css(C.brass, 0.9), 1.6); line(10, 0, 10, 22, css(C.brass, 0.9), 1.6);
+  tinyLock(0, 13.5, 0.95, C.brass, open);
+  ctx.restore();
+}
+function thought(x, y, seed) {   // noise, and a question
+  const f = 'rgba(251,246,234,0.97)';
+  shadowOn(2, 3, 0.14); fillRR(x, y, 78, 42, 12, f); shadowOff();
+  fillRR(x, y, 78, 42, 12, null, ink(0.4), 0.9);
+  circle(x + 58, y + 51, 3.6, f, ink(0.4), 0.9); circle(x + 68, y + 61, 2.4, f, ink(0.4), 0.9);
+  ctx.save(); ctx.translate(x + 9, y + 10); noiseCard(36, 22, seed, { sealed: false }); ctx.restore();
+  text('?', x + 61, y + 22, `600 24px ${FONT.serif}`, C.vermilion, 'center');
+}
+
+// ------------------------------------------------------------ the puzzle
+const NUM = `500 23px ${FONT.serif}`, TAG = `italic 13.5px ${FONT.serif}`;
+function puzzleCard(t) {
+  const k = seg(t, T.b2 + 0.1, T.b2 + 0.7) * (1 - seg(t, T.b6 - 0.3, T.b6 + 0.2));
+  if (k <= 0) return;
+  const { x, y, w, h } = CARD, big = seg(t, T.b4 + 0.2, T.b4 + 0.9);
+  withLayer(k, () => {
+    ctx.save(); ctx.translate(0, (1 - eout(k)) * -10);
+    shadowOn(3, 3, 0.16); fillRR(x, y, w, h, 3, C.card); shadowOff();
+    fillRR(x, y, w, h, 3, null, ink(0.6), 1); fillRR(x + 4, y + 4, w - 8, h - 8, 2, null, ink(0.2), 0.6);
+    text('A ONE-WAY PUZZLE', x + 16, y + 19, `600 10.5px ${FONT.sans}`, ink(0.7), 'left', 'middle', 1.6);
+    const lx = x + 122, rx = x + 368, ax0 = x + 204, ax1 = x + 300, y1 = y + 50, y2 = y + 88;
+    // easy: two primes go in, their product comes out
+    const a1 = seg(t, T.b2 + 0.7, T.b2 + 1.0);
+    withAlpha(a1 * (1 - big), () => text('61 × 53', lx, y1, NUM, C.ink, 'center'));
+    withAlpha(big, () => text('p × q', lx, y1, `italic 23px ${FONT.serif}`, C.ink, 'center'));
+    arrow(ax0, y1, ax1, y1, { color: C.green, lw: 1.8, head: 8, progress: eio(seg(t, T.b2 + 1.0, T.b2 + 1.5)) });
+    withAlpha(seg(t, T.b2 + 1.2, T.b2 + 1.6), () => text('easy', (ax0 + ax1) / 2, y1 - 13, TAG, C.green, 'center'));
+    const p1 = seg(t, T.b2 + 1.5, T.b2 + 1.8);
+    if (p1 > 0) { ctx.save(); ctx.translate(rx, y1); ctx.scale(eback(p1), eback(p1)); withAlpha(1 - big, () => text('3233', 0, 0, NUM, C.ink, 'center')); withAlpha(big, () => text('N', 0, 0, `italic 23px ${FONT.serif}`, C.ink, 'center')); ctx.restore(); }
+    // hard: from the product back to the primes
+    const a2 = seg(t, T.b2 + 2.6, T.b2 + 2.9), found = seg(t, FOUND, FOUND + 0.3) * (1 - seg(t, T.b4, T.b4 + 0.5));
+    withAlpha(a2 * (1 - big), () => text('3233', rx, y2, NUM, C.ink, 'center'));
+    withAlpha(a2 * big, () => text('N', rx, y2, `italic 23px ${FONT.serif}`, C.ink, 'center'));
+    const stall = 0.5 + 0.05 * Math.sin(t * 5);
+    arrow(ax1, y2, ax0, y2, { color: found > 0.5 ? C.green : C.vermilion, lw: 1.8, head: 8, progress: Math.max(eio(seg(t, T.b2 + 2.9, T.b2 + 4.2)) * stall, eio(found)) });
+    withAlpha(seg(t, T.b2 + 3.3, T.b2 + 3.7), () => text('hard', (ax0 + ax1) / 2, y2 - 13, TAG, C.vermilion, 'center'));
+    withAlpha(a2 * (1 - found), () => text('?  ×  ?', lx, y2, NUM, css(C.vermilion, 0.75 + 0.25 * Math.sin(t * 4)), 'center'));
+    withAlpha(found, () => text('53 × 61', lx, y2, NUM, C.green, 'center'));
+    // the search: one prime after another
+    const cy = y + 113;
+    if (t < T.b4 + 0.5) {
+      const out = 1 - seg(t, T.b4, T.b4 + 0.5);
+      PRIMES.forEach((p, i) => {
+        const a = seg(t, T.b3 + 1.2 + i * 0.2, T.b3 + 1.35 + i * 0.2) * out; if (a <= 0) return;
+        const cx = x + 26 + i * 27.2, last = i === PRIMES.length - 1;
+        withAlpha(a, () => {
+          circle(cx, cy, 10.5, last ? css(mix(C.green, C.card, 0.8)) : C.card, last ? C.green : ink(0.4), 1);
+          text(String(p), cx, cy + 0.5, `600 10.5px ${FONT.sans}`, last ? C.green : ink(0.72), 'center');
+          if (!last) line(cx - 7, cy + 7, cx + 7, cy - 7, css(C.vermilion, 0.8), 1.3);
+        });
+      });
+    } else {   // a real key: the tries never end
+      const a = seg(t, T.b4 + 0.6, T.b4 + 1.1), r = rng(Math.floor(t * 14));
+      withAlpha(a, () => {
+        for (let i = 0; i < 11; i++) {
+          const cx = x + 26 + i * 27.2;
+          circle(cx, cy, 10.5, C.card, ink(0.4), 1);
+          text(String(101 + Math.floor(r() * 899)), cx, cy + 0.5, `600 8.5px ${FONT.sans}`, ink(0.62), 'center');
+          line(cx - 7, cy + 7, cx + 7, cy - 7, css(C.vermilion, 0.8), 1.3);
+        }
+        // a counter of years
+        const yrs = ['1', '10', '100', '1 000', '10 000', '100 000', '1 000 000', '1 000 000 +'];
+        const idx = Math.min(yrs.length - 1, Math.floor(seg(t, T.b4 + 1.4, T.b4 + 5.0) * yrs.length));
+        fillRR(x + 322, cy - 12, 124, 24, 3, C.navy, css(C.brass), 1.6);
+        text(yrs[idx], x + 438, cy + 0.5, `600 12px ${FONT.mono}`, '#F4E6BC', 'right');
+        text('YEARS', x + 330, cy + 0.5, `600 8px ${FONT.sans}`, css(C.brass, 0.95), 'left', 'middle', 1.2);
+      });
+    }
+    ctx.restore();
+  });
+  // not proved, only unbeaten
+  claimStamp(CARD.x + 262, CARD.y + 79, 'reading', { k: seg(t, T.b5 + 0.7, T.b5 + 1.1) * (1 - seg(t, T.b6 - 0.3, T.b6)), label: 'NEVER PROVED', angle: -0.12, size: 12 });
+}
+// The key itself, on a tape that runs the width of the sheet.
+function digitTape(t) {
+  const a = seg(t, T.b4 + 0.3, T.b4 + 0.9) * (1 - seg(t, T.b6 - 0.3, T.b6 + 0.1));
+  if (a <= 0) return;
+  const y = 236, h = 20, f = `11.5px ${FONT.mono}`, cw = textW('0', f) + 1.2;
+  withAlpha(a, () => {
+    shadowOn(2, 2, 0.14); fillRR(22, y, W - 44, h, 2, C.tape); shadowOff();
+    fillRR(22, y, W - 44, h, 2, null, css(C.tapeEdge), 0.9);
+    ctx.save(); ctx.beginPath(); ctx.rect(26, y, W - 52, h); ctx.clip();
+    const off = (t - T.b4) * 34, i0 = Math.floor(off / cw);
+    for (let i = 0; i < 124; i++) { const k = i0 + i; if (k < 0 || k >= N2048.length) continue; text(N2048[k], 30 + k * cw - off, y + h / 2 + 0.5, f, 'rgba(59,51,38,0.92)', 'left'); }
+    ctx.restore();
+    text('N: one real key, written out. 617 digits.', 30, y + h + 13, `italic 13px ${FONT.serif}`, ink(0.7), 'left');
+  });
+}
+
+// ----------------------------------------------------------------- the bet
+const BETS = [['FACTORING', 'fact'], ['CURVES', 'curve'], ['LATTICES', 'latt'], ['CODES', 'code'], ['HASHES', 'hash'], ['CIPHERS', 'ciph']];
+function betSlip(x, y, w, h, a) {
+  if (a <= 0) return;
+  withLayer(a, () => {
+    ctx.save(); ctx.translate(x, y - (1 - eout(a)) * 10); ctx.rotate(-0.03);
+    shadowOn(2, 3, 0.18); fillRR(0, 0, w, h, 3, C.card); shadowOff();
+    fillRR(0, 0, w, h, 3, null, ink(0.55), 1);
+    ctx.save(); ctx.setLineDash([2.5, 3]); line(46, 5, 46, h - 5, ink(0.45), 0.9); ctx.restore();
+    text('No.', 23, h / 2 - 9, `italic 11px ${FONT.serif}`, ink(0.6), 'center'); text('1', 23, h / 2 + 9, `600 16px ${FONT.sans}`, ink(0.75), 'center');
+    text('THE BET', 60, 20, `600 10.5px ${FONT.sans}`, ink(0.7), 'left', 'middle', 1.8);
+    text('Nobody will ever find a shortcut.', 60, 45, `19px ${FONT.serif}`, C.ink);
+    text('stake: everything behind the lock', 60, 68, `italic 13px ${FONT.serif}`, ink(0.68));
+    ctx.restore();
+  });
+}
+function taggedLock(x, y, name, color, a) {   // hangs from (x, y) on the wire
+  if (a <= 0) return;
+  const s = eback(clamp(a));
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  line(0, 0, 0, 12, ink(0.55), 1);
+  padlock(0, 38, 0.9, { color });
+  const f = `600 9.5px ${FONT.sans}`, w = textW(name, f, 1.1) + 18;
+  line(0, 54, 0, 62, ink(0.45), 0.9);
+  shadowOn(1.5, 2, 0.16); fillRR(-w / 2, 62, w, 19, 2, C.card); shadowOff();
+  fillRR(-w / 2, 62, w, 19, 2, null, ink(0.5), 0.8); fillRR(-w / 2, 62, 4.5, 19, 1, color);
+  text(name, 2.5, 72, f, C.ink, 'center', 'middle', 1.1);
+  ctx.restore();
+}
+
+// ------------------------------------------------------------------ scene
+function scene(t) {
+  const late = seg(t, T.b6 - 0.4, T.b6 + 0.3);
+  street(lerp(1, 0.4, seg(t, T.b2, T.b2 + 0.8)) * (1 - 0.5 * late));
+  floor(FLOOR);
+
+  // the public wire, and the box that crosses it
+  pole(236, FLOOR, 176); pole(724, FLOOR, 176);
+  const wf = wire(236, 271, 724, 271, 15);
+  if (late < 1) withAlpha(1 - late, () => {
+    const up = eio(seg(t, 0.7, 1.3)), along = eio(seg(t, 1.3, 4.3)), down = eio(seg(t, 4.3, 4.9));
+    let [bx, by] = wf(along); by += 10;
+    bx = lerp(164, bx, up); by = lerp(352, by, up);
+    bx = lerp(bx, 800, down); by = lerp(by, 352, down);
+    if (up > 0.98 && down < 0.02) { line(bx, by - 10, bx, by, ink(0.6), 1); circle(bx, by - 10, 3, css(C.brass), ink(0.5), 0.6); }
+    strongbox(bx, by, 1, seg(t, 5.0, 5.4));
+    withAlpha(win(t, 1.5, 4.2, 0.3) * (1 - seg(t, T.b2 - 0.5, T.b2)), () => callout(['a public line', 'anyone can watch'], 566, 326, [[wf(0.7)[0], wf(0.7)[1]]]));
+  });
+
+  // Alice, Eve and Bob
+  const pa = 1 - late;
+  if (pa > 0) withAlpha(pa, () => {
+    const watch = seg(t, T.b3 - 0.2, T.b3 + 0.6);
+    person(128, FLOOR, 0.86, 'alice', { armR: lerp(-0.15, -0.9, hump(t, 0.2, 1.4)), look: lerp(0.6, 1, watch) });
+    const eveUp = win(t, 2.0, 4.0, 0.4);
+    person(470, FLOOR, 0.86, 'eve', { armR: lerp(-0.15, -2.5, eio(eveUp)), hold: { side: 1, draw: () => magnifier(9) }, look: lerp(0, 1, watch) });
+    if (eveUp > 0) withLayer(win(t, 2.5, 4.2, 0.3), () => thought(372, 288, 41 + (Math.floor(t * 4) % 3)));
+    person(840, FLOOR, 0.86, 'bob', { flip: true, armR: lerp(-0.15, -0.9, hump(t, 4.2, 5.6)), look: lerp(0.4, -1, watch) });
+  });
+
+  puzzleCard(t);
+  digitTape(t);
+
+  // the Solver walks in, searches, and runs down
+  const sx = lerp(1010, 628, eio(seg(t, T.b3 - 0.3, T.b3 + 1.1))) + lerp(0, 170, eio(seg(t, T.b7 + 0.2, T.b7 + 2.2)));
+  const walking = Math.max(hump(t, T.b3 - 0.3, T.b3 + 1.1), hump(t, T.b7 + 0.2, T.b7 + 2.2));
+  const step = eio(seg(t, T.b3 - 0.3, T.b3 + 1.1)) * 9 * Math.PI + eio(seg(t, T.b7 + 0.2, T.b7 + 2.2)) * 4 * Math.PI;
+  const reach = seg(t, T.b3 + 1.0, T.b3 + 1.4) * (1 - seg(t, FOUND + 0.4, FOUND + 0.9)) + seg(t, T.b4 + 0.8, T.b4 + 1.2) * (1 - seg(t, T.b4 + 5.4, T.b4 + 6.0));
+  const tired = seg(t, T.b4 + 5.2, T.b4 + 6.6) * (1 - seg(t, T.b6, T.b6 + 0.8));
+  const S = 0.78, sh = [sx - SH[0] * S, FLOOR + SH[1] * S], target = [CARD.x + CARD.w - 60, CARD.y + CARD.h + 2];
+  let armL = [0.1 + 0.1 * Math.sin(step) * walking, -0.05], armR = [-0.1 + 0.1 * Math.sin(step) * walking, 0.05];
+  if (reach > 0) armL = blend2(armL, [Math.atan2(-(target[0] - sh[0]), target[1] - sh[1]), 0], eio(reach));
+  const shrug = seg(t, T.b5 + 1.4, T.b5 + 1.9) * (1 - seg(t, T.b6 - 0.6, T.b6));
+  if (shrug > 0) { armR = blend2(armR, [-0.95, -1.75], eio(shrug)); armL = blend2(armL, [0.95, 1.75], eio(shrug)); }
+  const bob = 2 * Math.abs(Math.sin(step)) * walking;
+  if (t > T.b3 - 0.4) {
+    solver(sx, FLOOR - bob, S, {
+      armL, armR, step, look: t > T.b7 ? -1 : -0.6, lookUp: Math.max(eio(reach), 0.4 * shrug, seg(t, T.b7 + 0.4, T.b7 + 1.0)), head: 0.12 * tired + 0.1 * eio(shrug),
+      key: spinAngle(t, 2.6, T.b4 + 5.0, T.b4 + 6.8), gearA: t * 1.6 + 26 * seg(t, T.b4 + 0.8, T.b4 + 5.4) * (1 - tired),
+    });
+    if (reach > 0.02) { const hl = handAt(-1, armL); tongs(sx + hl[0] * S, FLOOR - bob + hl[1] * S, target[0], target[1], eio(reach)); }
+  }
+
+  // the bet
+  const slipA = seg(t, T.b6 + 0.4, T.b6 + 1.0) * (1 - seg(t, T.b7 - 0.2, T.b7 + 0.3));
+  if (slipA > 0) { withAlpha(clamp(slipA * 1.5), () => padlock(176, 372, 2.1 * eback(clamp(slipA)), { color: C.brass })); betSlip(248, 322, 334, 86, seg(t, T.b6 + 0.8, T.b6 + 1.4) * (1 - seg(t, T.b7 - 0.2, T.b7 + 0.3))); }
+  // ... and there are several of them
+  BETS.forEach(([name, id], i) => { const [hx, hy] = wf(0.1 + i * 0.16); taggedLock(hx, hy, name, BLOCK[id].color, seg(t, T.b7 + 0.5 + i * 0.28, T.b7 + 0.9 + i * 0.28)); });
+}
+
+runSheet({
+  sheet: 1, title: 'Every lock is a bet', captions: CAPTIONS, dur: T.dur, mood: 'plain', scene,
+  cues: [[5.1, 'chime'], [FOUND, 'chime'], [T.b5 + 0.9, 'stamp'], [T.b6 + 0.5, 'thud'], ...BETS.map((_, i) => [T.b7 + 0.6 + i * 0.28, 'tick'])],
+});
+</script>
+</body>
+</html>

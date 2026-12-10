@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Counterfoil · Plate I · The five worlds</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 600px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="engine.js"></script>
+<script>
+'use strict';
+// Plate I. Impagliazzo's five worlds as strata, with the least hardness at the
+// bottom. As the pointer goes down, a clockwork solver opens the exhibits that
+// bet on a hard problem. Counterfoil's exhibit gives it nothing to solve.
+
+const T = { b2: 3.0, b3: 6.5, b4: 10.0, b5: 13.5, b6: 17.2, dur: 22.0, reset: 0.9 };
+const CAPTIONS = [
+  [0, 'Most cryptography rests on a bet that some math problem is hard.'],
+  [T.b2, 'In 1995 Impagliazzo described five worlds we might turn out to live in.'],
+  [T.b3, 'In Minicrypt there is no public-key crypto: no RSA, no Diffie–Hellman.'],
+  [T.b4, 'In Pessiland there are no one-way functions: hashes and AES fall too.'],
+  [T.b5, 'Counterfoil uses none of these, so it holds in all five worlds.'],
+  [T.b6, 'Instead it assumes pre-shared pads and fewer than a third of validators faulty.'],
+];
+const NOTES = [
+  [-1, T.b2, 'Two of these exhibits bet that a problem is hard. The third needs none.'],
+  [T.b2, T.b3, 'Nobody yet knows which world is ours: it hinges on questions like P vs NP.'],
+  [T.b3, T.b4, 'Without public-key crypto, strangers cannot agree on a secret in public.'],
+  [T.b4, T.b5, 'Here anything that is easy to compute is also easy to undo, on average.'],
+  [T.b5, T.b6, 'Pads and Wegman–Carter MACs hold against unlimited computing, even if P = NP.'],
+];
+
+const FLOOR = 505;
+
+// ------------------------------------------------------------- the strata
+const CX0 = 40, CX1 = 262, BT = 140, BH = 72, BB = BT + 5 * BH;
+const WORLDS = [
+  { name: 'CRYPTOMANIA', note: ['public-key crypto exists'], tint: mix(C.indigo, C.paper, 0.64), ang: 0.78 },
+  { name: 'MINICRYPT', note: ['one-way functions,', 'but no public key'], tint: mix(C.teal, C.paper, 0.66), ang: -0.78 },
+  { name: 'PESSILAND', note: ['hard on average, but', 'no one-way functions'], tint: mix(C.ochre, C.paper, 0.6), ang: 0.35 },
+  { name: 'HEURISTICA', note: ['hard only in the', 'worst case'], tint: mix(C.brick, C.paper, 0.64), ang: -0.35 },
+  { name: 'ALGORITHMICA', note: ['P = NP'], tint: mix(C.plum, C.paper, 0.64), ang: 1.2 },
+];
+const edgeY = (k, x) => BT + k * BH + (k > 0 && k < 5 ? 2.4 * Math.sin(x * 0.055 + k * 1.9) : 0);
+const bandMid = (i) => BT + i * BH + BH / 2;
+// range bars: how far down each exhibit survives
+const BARX = [212, 230, 248];
+const BAR_COL = [C.indigo, C.teal];
+const BAR_FLOOR = [0, 1, 4];
+const barTape = new Tape([[248, BT + 25], [248, BB - 22]], 11, 33, 4.6);
+
+function bandPath(i) {
+  ctx.beginPath();
+  for (let x = CX0; x <= CX1; x += 4) ctx.lineTo(x, edgeY(i, x));
+  for (let x = CX1; x >= CX0; x -= 4) ctx.lineTo(x, edgeY(i + 1, x));
+  ctx.closePath();
+}
+function hatch(x0, y0, x1, y1, ang, gap, color, lw = 0.6) {
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, R = Math.hypot(x1 - x0, y1 - y0) / 2 + 2;
+  const dx = Math.cos(ang), dy = Math.sin(ang);
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.beginPath();
+  for (let o = -R; o <= R; o += gap) {
+    const px = cx - dy * o, py = cy + dx * o;
+    ctx.moveTo(px - dx * R, py - dy * R); ctx.lineTo(px + dx * R, py + dy * R);
+  }
+  ctx.stroke(); ctx.restore();
+}
+function miniLock(x, y, color) {
+  ctx.save(); ctx.lineWidth = 2; ctx.strokeStyle = '#7E878C';
+  ctx.beginPath(); ctx.moveTo(x - 3.5, y); ctx.lineTo(x - 3.5, y - 4); ctx.arc(x, y - 4, 3.5, Math.PI, 0); ctx.lineTo(x + 3.5, y); ctx.stroke();
+  ctx.restore();
+  fillRR(x - 6, y - 1.5, 12, 9, 1.5, color, ink(0.5), 0.6);
+}
+
+function chart(t, depth, marks) {
+  shadowOn(3, 3, 0.16); fillRR(CX0 - 8, 100, CX1 - CX0 + 16, BB - 100 + 8, 3, C.card); shadowOff();
+  fillRR(CX0 - 8, 100, CX1 - CX0 + 16, BB - 100 + 8, 3, null, ink(0.6), 1);
+  text('FIVE POSSIBLE WORLDS', CX0 + 2, 116, `600 11.5px ${FONT.sans}`, C.ink, 'left', 'middle', 1.5);
+  text('after Impagliazzo, 1995', CX0 + 2, 131, `italic 12.5px ${FONT.serif}`, ink(0.66));
+  WORLDS.forEach((w, i) => {
+    ctx.save(); bandPath(i); ctx.fillStyle = css(w.tint); ctx.fill(); ctx.clip();
+    hatch(CX0, BT + i * BH - 4, CX1, BT + (i + 1) * BH + 4, w.ang, 5, ink(0.07));
+    ctx.restore();
+  });
+  for (let k = 1; k < 5; k++) { ctx.beginPath(); for (let x = CX0; x <= CX1; x += 4) ctx.lineTo(x, edgeY(k, x)); ctx.strokeStyle = ink(0.42); ctx.lineWidth = 0.9; ctx.stroke(); }
+  fillRR(CX0, BT, CX1 - CX0, BB - BT, 0, null, ink(0.55), 1);
+  // the tour of the worlds in beat 2
+  WORLDS.forEach((w, i) => {
+    const hl = hump(t, T.b2 + 0.25 + i * 0.55, T.b2 + 1.25 + i * 0.55);
+    if (hl > 0) withAlpha(hl, () => { bandPath(i); ctx.strokeStyle = C.gold; ctx.lineWidth = 2.4; ctx.stroke(); });
+    text(w.name, CX0 + 11, BT + i * BH + 20, `600 11.5px ${FONT.sans}`, C.ink, 'left', 'middle', 1.5);
+    w.note.forEach((l, k) => text(l, CX0 + 11, BT + i * BH + 38 + k * 15, `italic 12.5px ${FONT.serif}`, ink(0.74)));
+  });
+  // range bars, grown down to the band under the pointer
+  const reach = BT + (depth + 1) * BH - 8;
+  BARX.forEach((x, i) => {
+    const y0 = BT + 25, y1 = Math.min(reach, BT + (BAR_FLOOR[i] + 1) * BH - 8);
+    if (i < 2) fillRR(x - 3, y0, 6, Math.max(0, y1 - y0), 3, BAR_COL[i]);
+    else barTape.draw(0, 0, { reveal: clamp((y1 - y0) / barTape.L) });
+    if (i < 2) miniLock(x, BT + 13, BAR_COL[i]); else waxSeal(x, BT + 12, 5.5);
+    if (i < 2 && marks[i] > 0) { ctx.save(); ctx.translate(x, BT + (i + 1) * BH + 2); ctx.scale(eback(marks[i]), eback(marks[i])); crossMark(0, 0, 0.75, C.vermilion, 2); ctx.restore(); }
+  });
+  if (marks[2] > 0) badge(BARX[2], BB - 11, eback(marks[2]) * 0.62, C.green, 'check');
+}
+
+function pointer(y) {
+  fillRR(277, BT - 4, 4, BB - BT + 8, 2, css(shade(C.brass, 0.85)), ink(0.4), 0.6);
+  shadowOn(1.5, 2, 0.22);
+  ctx.beginPath(); ctx.moveTo(271, y); ctx.lineTo(283, y - 10); ctx.lineTo(302, y - 10); ctx.lineTo(302, y + 10); ctx.lineTo(283, y + 10); ctx.closePath();
+  ctx.fillStyle = C.brass; ctx.fill(); shadowOff();
+  ctx.strokeStyle = ink(0.6); ctx.lineWidth = 0.9; ctx.stroke();
+  circle(292, y, 2.6, css(shade(C.brass, 0.62)));
+  text('ours?', 308, y + 0.5, `italic 13px ${FONT.serif}`, C.ink);
+}
+
+// ------------------------------------------------------------ the gallery
+const EX = [470, 655, 840];
+const JAR = { y: 366, w: 100, h: 98 };
+const PED_TOP = JAR.y + 7;
+const LOCK_Y = JAR.y - 28;
+const PLAQ = [
+  { title: 'PUBLIC-KEY CRYPTO', lines: ['RSA · Diffie–Hellman', 'elliptic-curve DH'] },
+  { title: 'ONE-WAY FUNCTIONS', lines: ['hashes · AES · ChaCha', 'signatures'] },
+  { title: 'COUNTERFOIL', lines: ['one-time pads · Shamir', 'Wegman–Carter MACs'] },
+];
+const PLAQ_Y = 192;
+
+function pedestal(cx) {
+  const top = PED_TOP, col = '#E2D5B9', edge = ink(0.38), sh = FLOOR - 17 - (top + 9);
+  shadowOn(3, 3, 0.14);
+  fillRR(cx - 38, top + 9, 76, sh, 0, css(shade(col, 0.95)));
+  fillRR(cx - 50, top, 100, 10, 2, col);
+  fillRR(cx - 46, FLOOR - 18, 92, 9, 1, col);
+  fillRR(cx - 52, FLOOR - 10, 104, 10, 1, css(shade(col, 0.92)));
+  shadowOff();
+  fillRR(cx - 38, top + 9, 76, sh, 0, null, edge, 0.8);
+  for (const dx of [-24, -12, 0, 12, 24]) line(cx + dx, top + 15, cx + dx, FLOOR - 23, ink(0.12), 0.8);
+  fillRR(cx - 50, top, 100, 10, 2, null, edge, 0.8);
+  fillRR(cx - 46, FLOOR - 18, 92, 9, 1, null, edge, 0.8);
+  fillRR(cx - 52, FLOOR - 10, 104, 10, 1, null, edge, 0.8);
+}
+function jarBase(cx) { fillRR(cx - JAR.w / 2 - 8, JAR.y - 2, JAR.w + 16, 9, 3, '#6B4F33', ink(0.5), 0.8); }
+
+function placard(i, mark, kind) {
+  const p = PLAQ[i], cx = EX[i], y = PLAQ_Y, h = 56;
+  const f0 = `600 11.5px ${FONT.sans}`, f1 = `italic 12.5px ${FONT.serif}`;
+  const w = Math.max(textW(p.title, f0, 1), ...p.lines.map((l) => textW(l, f1))) + 26;
+  shadowOn(2, 3, 0.16); fillRR(cx - w / 2, y, w, h, 2, C.card); shadowOff();
+  fillRR(cx - w / 2, y, w, h, 2, null, ink(0.55), 0.9);
+  fillRR(cx - w / 2 + 3, y + 3, w - 6, h - 6, 1, null, ink(0.18), 0.6);
+  text(p.title, cx + 0.5, y + 15, f0, C.ink, 'center', 'middle', 1);
+  p.lines.forEach((l, k) => text(l, cx, y + 31 + k * 14.5, f1, ink(0.74), 'center'));
+  if (mark > 0) badge(cx + w / 2 - 2, y + 2, eback(mark) * 0.8, kind === 'check' ? C.green : C.vermilion, kind);
+}
+
+// a small cheque with its counterfoil stub, no lettering
+function miniCheque(x, y, w, h) {
+  shadowOn(1.5, 2, 0.2); fillRR(x, y, w, h, 2, C.card); shadowOff();
+  fillRR(x, y, w, h, 2, null, ink(0.55), 0.8);
+  const st = w * 0.26;
+  ctx.save(); ctx.setLineDash([2, 2]); line(x + st, y + 3, x + st, y + h - 3, ink(0.45), 0.8); ctx.restore();
+  ctx.save(); ctx.strokeStyle = 'rgba(44,107,102,0.45)'; ctx.lineWidth = 0.6;
+  for (let k = 0; k < 2; k++) { ctx.beginPath(); for (let u = x + st + 4; u <= x + w - 4; u += 1.5) { const v = y + 6 + k * 2 + 1.4 * Math.sin(u * 0.45 + k * 2); u === x + st + 4 ? ctx.moveTo(u, v) : ctx.lineTo(u, v); } ctx.stroke(); }
+  ctx.restore();
+  line(x + st + 6, y + h * 0.55, x + w - 20, y + h * 0.55, ink(0.28), 0.7);
+  fillRR(x + w - 17, y + h * 0.36, 12, 8, 1, null, ink(0.4), 0.7);
+  line(x + 4, y + h * 0.45, x + st - 4, y + h * 0.45, ink(0.25), 0.7);
+  line(x + 4, y + h * 0.65, x + st - 4, y + h * 0.65, ink(0.25), 0.7);
+  ctx.save(); ctx.strokeStyle = '#27406B'; ctx.lineWidth = 1; ctx.beginPath();
+  const sx = x + st + 10, sy = y + h * 0.8;
+  ctx.moveTo(sx, sy);
+  ctx.bezierCurveTo(sx + 4, sy - 7, sx + 7, sy + 3, sx + 10, sy - 3);
+  ctx.bezierCurveTo(sx + 13, sy - 8, sx + 15, sy + 4, sx + 19, sy - 1);
+  ctx.bezierCurveTo(sx + 22, sy - 4, sx + 24, sy + 1, sx + 27, sy - 1);
+  ctx.stroke(); ctx.restore();
+}
+const padTape = new Tape([[EX[2] - 42, JAR.y - 9], [EX[2] + 42, JAR.y - 9]], 11, 21, 4.6);
+
+// Cracks spreading from the point the solver tapped, kept inside the glass.
+function cracks(cx, px, py, k, seed) {
+  if (k <= 0) return;
+  const r = rng(seed);
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(cx - JAR.w / 2, JAR.y); ctx.lineTo(cx - JAR.w / 2, JAR.y - JAR.h + JAR.w / 2);
+  ctx.arc(cx, JAR.y - JAR.h + JAR.w / 2, JAR.w / 2, Math.PI, 0); ctx.lineTo(cx + JAR.w / 2, JAR.y); ctx.closePath(); ctx.clip();
+  ctx.strokeStyle = 'rgba(40,52,60,0.85)'; ctx.lineWidth = 1;
+  for (let i = 0; i < 6; i++) {
+    let a = -1.3 + (i / 5) * 2.6 + (r() - 0.5) * 0.4, x = px, y = py;
+    ctx.beginPath(); ctx.moveTo(x, y);
+    const n = Math.ceil(7 * k);
+    for (let j = 0; j < n; j++) { a += (r() - 0.5) * 0.8; const l = 7 + r() * 5; x += Math.cos(a) * l; y += Math.sin(a) * l; ctx.lineTo(x, y); }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function spark(x, y, k) {
+  withAlpha(Math.sin(Math.PI * clamp(k)), () => {
+    for (let i = 0; i < 5; i++) {
+      const a = Math.PI - 1.1 + i * 0.55, r0 = 5 + 3 * k, r1 = 10 + 7 * k;
+      line(x + Math.cos(a) * r0, y + Math.sin(a) * r0, x + Math.cos(a) * r1, y + Math.sin(a) * r1, ink(0.7), 1.1);
+    }
+  });
+}
+const TAP = (i) => [EX[i] - 46, JAR.y - 44];
+const LOCKPT = (i) => [EX[i] - 13, LOCK_Y];
+
+function exhibitLock(i, color, s) {
+  const cx = EX[i];
+  if (s.shatter > 0) jarBase(cx);
+  padlock(cx, LOCK_Y, 1.2, { color, open: s.open });
+  bellJar(cx, JAR.y, JAR.w, JAR.h, { shatter: s.shatter, seed: 4 + i * 5 });
+  if (s.shatter <= 0) cracks(cx, ...TAP(i), s.crack, 7 + i);
+  spark(...TAP(i), s.spark);
+}
+function exhibitCounterfoil(tink) {
+  const cx = EX[2], y0 = JAR.y - 62;
+  line(cx - 22, JAR.y - 14, cx - 14, y0 - 2, css(shade(C.brass, 0.75)), 2.2);
+  line(cx + 22, JAR.y - 14, cx + 14, y0 - 2, css(shade(C.brass, 0.75)), 2.2);
+  miniCheque(cx - 38, y0, 76, 40);
+  waxSeal(cx + 27, y0 + 36, 8.5);
+  padTape.draw();
+  bellJar(cx, JAR.y, JAR.w, JAR.h, { seed: 19 });
+  spark(...TAP(2), tink);
+}
+
+// ------------------------------------------------------------- the solver
+// A brass clockwork automaton, feet at (x, y), 163 units tall. Arms are two
+// links; angle 0 hangs straight down.
+const SH = [27, -100], L1 = 23, L2 = 28;
+const armDir = (a) => [-Math.sin(a), Math.cos(a)];
+function handAt(side, [a1, a2]) {
+  const u = armDir(a1), v = armDir(a1 + a2);
+  return [side * SH[0] + u[0] * L1 + v[0] * L2, SH[1] + u[1] * L1 + v[1] * L2];
+}
+function solver(x, y, s, o = {}) {
+  const { armL = [0.12, -0.05], armR = [-0.12, 0.05], step = 0, key = 0, gearA = 0, head = 0, look = 0, lookUp = 0 } = o;
+  const Bm = C.brass, Bd = css(shade(C.brass, 0.78)), Bdd = css(shade(C.brass, 0.58)), Bl = css(shade(C.brass, 1.25));
+  const iron = '#3C3429';
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  shadowOn(2, 3, 0.18);
+  for (const k of [0, 1]) {
+    const side = k ? 1 : -1, lift = Math.max(0, Math.sin(step + k * Math.PI)) * 6;
+    fillRR(side * 9 - 3.5, -56, 7, 50 - lift, 3, Bd);
+    fillRR(side * 9 - 9, -8 - lift, 18, 8, 3, iron);
+  }
+  fillRR(-15, -60, 30, 8, 3, iron);
+  fillRR(-24, -108, 48, 52, 12, Bm);
+  shadowOff();
+  fillRR(-24, -100, 48, 5, 0, Bd); fillRR(-24, -67, 48, 5, 0, Bd);
+  for (const rx of [-17, -8.5, 0, 8.5, 17]) { circle(rx, -97.5, 1.2, Bdd); circle(rx, -64.5, 1.2, Bdd); }
+  fillRR(-24, -108, 48, 52, 12, null, ink(0.55), 0.9);
+  circle(0, -81, 11, C.card, ink(0.55), 1);
+  gear(0, -81, 6.2, 8, gearA, Bl);
+  circle(0, -81, 11, null, Bdd, 2);
+  fillRR(-5, -116, 10, 9, 2, iron);
+  ctx.save(); ctx.translate(0, -112); ctx.rotate(head); ctx.translate(0, 112);
+  const c = Math.cos(key);
+  fillRR(-2, -151, 4, 10, 1, Bdd);
+  for (const sgn of [-1, 1]) {
+    ctx.beginPath(); ctx.ellipse(sgn * 6.5 * c, -157, 6.5 * Math.abs(c) + 0.8, 5, 0, 0, TAU);
+    ctx.fillStyle = Bm; ctx.fill(); ctx.strokeStyle = ink(0.55); ctx.lineWidth = 0.8; ctx.stroke();
+  }
+  circle(0, -157, 2, Bdd);
+  shadowOn(1.5, 2, 0.16); fillRR(-18, -142, 36, 29, 8, Bm); shadowOff();
+  fillRR(-18, -142, 36, 29, 8, null, ink(0.55), 0.9);
+  circle(-19.5, -128, 3, Bd, ink(0.5), 0.6); circle(19.5, -128, 3, Bd, ink(0.5), 0.6);
+  for (const ex of [-8, 8]) { circle(ex, -130, 5.6, '#F4E6BC', ink(0.6), 1); circle(ex + look * 1.8, -130 - lookUp * 1.8, 2.2, iron); }
+  for (const gx of [-5, 0, 5]) line(gx, -122, gx, -117.5, ink(0.5), 1.3);
+  ctx.restore();
+  const arm = (side, [a1, a2]) => {
+    ctx.save(); ctx.translate(side * SH[0], SH[1]); ctx.rotate(a1);
+    shadowOn(1.5, 2, 0.16);
+    fillRR(-3.5, 0, 7, L1 + 2, 3, Bd);
+    ctx.translate(0, L1); ctx.rotate(a2);
+    fillRR(-3.5, 0, 7, 22, 3, Bd);
+    shadowOff();
+    circle(0, 0, 4.2, Bm, ink(0.45), 0.7);
+    ctx.translate(0, 23);
+    line(-1.6, 0, -4, 6.5, iron, 2.2); line(1.6, 0, 4, 6.5, iron, 2.2);
+    circle(0, 0, 3.4, iron);
+    ctx.restore();
+    circle(side * SH[0], SH[1], 5.6, Bm, ink(0.5), 0.8);
+  };
+  arm(-1, armL); arm(1, armR);
+  ctx.restore();
+}
+// Lazy tongs from a hand at p toward q, extended by ext in [0, 1].
+function tongs(px, py, qx, qy, ext, n = 5) {
+  if (ext <= 0.02) return;
+  const L = Math.max(10, Math.hypot(qx - px, qy - py) - 4), ang = Math.atan2(qy - py, qx - px);
+  const bar = (L / n) * 1.12, c = (L * ext) / n, h = Math.sqrt(Math.max(0, bar * bar - c * c)) / 2;
+  const col = css(shade(C.brass, 0.62));
+  ctx.save(); ctx.translate(px, py); ctx.rotate(ang);
+  shadowOn(1, 1.5, 0.18);
+  ctx.strokeStyle = col; ctx.lineWidth = 1.7; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const sg of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(0, 0);
+    for (let i = 0; i <= n; i++) ctx.lineTo(i * c, (i % 2 ? -1 : 1) * sg * h);
+    ctx.lineTo(n * c + 4, 0); ctx.stroke();
+  }
+  shadowOff();
+  for (let i = 0; i <= n; i++) { circle(i * c, h, 1.3, C.ink); circle(i * c, -h, 1.3, C.ink); if (i < n) circle((i + 0.5) * c, 0, 1.3, C.ink); }
+  circle(n * c + 4, 0, 2, C.ink);
+  ctx.restore();
+}
+// Group opacity: draw fn at full strength into a scratch layer, then lay the
+// layer down at alpha, so overlapping shapes fade as one piece. The layer is
+// cleared on every use, so no state is carried between frames.
+const LAYER = document.createElement('canvas');
+LAYER.width = W * SS; LAYER.height = H * SS;
+function withLayer(alpha, fn) {
+  if (alpha <= 0) return;
+  if (alpha >= 1) { fn(); return; }
+  const main = ctx, lc = LAYER.getContext('2d');
+  lc.setTransform(1, 0, 0, 1, 0, 0); lc.clearRect(0, 0, LAYER.width, LAYER.height);
+  lc.setTransform(main.getTransform()); lc.globalAlpha = 1;
+  ctx = lc;
+  try { fn(); } finally { ctx = main; }
+  main.save(); main.setTransform(1, 0, 0, 1, 0, 0); main.globalAlpha *= alpha; main.drawImage(LAYER, 0, 0); main.restore();
+}
+
+function spinAngle(t, rate, a, b) {
+  if (t <= a) return rate * t;
+  const u = Math.min(t, b) - a, L = b - a;
+  return rate * a + rate * (u - (u * u) / (2 * L));
+}
+const blend = (p, q, k) => [lerp(p[0], q[0], k), lerp(p[1], q[1], k)];
+// reel() hands circle() an array as its fill, which the canvas ignores, so set
+// the fill it falls back on first.
+function reelOK(x, y, r, o = {}) { ctx.fillStyle = css(shade(o.color || C.brass, 1.25)); reel(x, y, r, o); }
+
+// --------------------------------------------------------------- timeline
+const SOLVER_S = 0.8, S0 = 336;
+const ST = EX.map((x) => x - 78);
+const WALK = [[T.b3 + 0.2, T.b3 + 0.8, 2], [T.b4 + 0.15, T.b4 + 1.2, 4], [T.b5 + 0.15, T.b5 + 1.3, 4]];
+const DEPTH = [[T.b3 + 0.1, T.b3 + 0.9], [T.b4 + 0.1, T.b4 + 0.9], [T.b5 + 0.4, T.b5 + 1.2], [T.b5 + 1.8, T.b5 + 2.6]];
+// the break-in at each locked exhibit, from the moment the solver arrives
+const brk = (t, a) => ({
+  raise: seg(t, a, a + 0.3), ext: seg(t, a + 0.2, a + 0.5) * (1 - seg(t, a + 1.65, a + 1.95)),
+  spark: seg(t, a + 0.45, a + 0.8), crack: seg(t, a + 0.5, a + 0.85), shatter: seg(t, a + 0.85, a + 1.5),
+  aim: seg(t, a + 0.95, a + 1.25), open: eout(seg(t, a + 1.25, a + 1.6)), mark: seg(t, a + 1.6, a + 1.95),
+  lower: seg(t, a + 1.9, a + 2.2),
+});
+const ARRIVE = [T.b3 + 0.9, T.b4 + 1.25, T.b5 + 1.3];
+
+function scene(t) {
+  // before the loop crossfades, the pointer rewinds to the top, as at t = 0
+  const end = T.dur - T.reset, rew = eio(seg(t, end - 0.95, end - 0.15));
+  const depth = DEPTH.reduce((d, [a, b]) => d + eio(seg(t, a, b)), 0) * (1 - rew);
+  const A = brk(t, ARRIVE[0]), B = brk(t, ARRIVE[1]);
+  const c0 = ARRIVE[2];
+  const Cr = { raise: seg(t, c0, c0 + 0.3), ext: seg(t, c0 + 0.2, c0 + 0.5) * (1 - seg(t, c0 + 0.95, c0 + 1.25)), tink: seg(t, c0 + 0.45, c0 + 0.8), lower: seg(t, c0 + 1.2, c0 + 1.5) };
+  const shrug = seg(t, T.b5 + 2.75, T.b5 + 3.1) * (1 - seg(t, T.b6 + 0.2, T.b6 + 0.7));
+  const checkC = seg(t, T.b5 + 2.65, T.b5 + 3.0);
+
+  // ------------------------------------------------------ room
+  fillRR(30, 440, W - 60, FLOOR - 440, 0, C.paper2);
+  line(30, 440, W - 30, 440, ink(0.2), 1);
+  line(30, 444, W - 30, 444, ink(0.1), 0.8);
+  floor(FLOOR);
+
+  // ------------------------------------------------------ chart
+  chart(t, depth, [A.mark, B.mark, checkC].map((m) => m * (1 - rew)));
+  pointer(bandMid(0) + depth * BH);
+
+  // ------------------------------------------------------ exhibits
+  EX.forEach((x) => pedestal(x));
+  exhibitLock(0, C.indigo, A);
+  exhibitLock(1, C.teal, B);
+  exhibitCounterfoil(Cr.tink);
+  placard(0, A.mark, 'cross');
+  placard(1, B.mark, 'cross');
+  placard(2, checkC, 'check');
+
+  // ------------------------------------------------------ the solver
+  let x = S0, step = 0, from = S0;
+  WALK.forEach(([a, b, n], i) => { const e = eio(seg(t, a, b)); x += (ST[i] - from) * e; step += n * Math.PI * e; from = ST[i]; });
+  const walking = WALK.reduce((m, [a, b]) => Math.max(m, hump(t, a, b)), 0);
+  const sh = [x + SH[0] * SOLVER_S, FLOOR + SH[1] * SOLVER_S];
+  const aimAt = (p) => [Math.atan2(-(p[0] - sh[0]), p[1] - sh[1]), 0];
+  let armR = [-0.1 + 0.1 * Math.sin(step) * walking, 0.05], armL = [0.1 + 0.1 * Math.sin(step) * walking, -0.05];
+  let target = null, ext = 0;
+  [A, B].forEach((s, i) => {
+    const w = eio(s.raise) * (1 - eio(s.lower));
+    if (w <= 0) return;
+    const p = [lerp(TAP(i)[0], LOCKPT(i)[0], eio(s.aim)), lerp(TAP(i)[1], LOCKPT(i)[1], eio(s.aim))];
+    armR = blend(armR, aimAt(p), w); target = p; ext = eio(s.ext);
+  });
+  const wc = eio(Cr.raise) * (1 - eio(Cr.lower));
+  if (wc > 0) { armR = blend(armR, aimAt(TAP(2)), wc); target = TAP(2); ext = eio(Cr.ext); }
+  if (shrug > 0) { armR = blend(armR, [-0.95, -1.75], eio(shrug)); armL = blend(armL, [0.95, 1.75], eio(shrug)); }
+  const slump = seg(t, T.b6 + 0.3, T.b6 + 0.9);
+  const lookUp = Math.max(...[A, B].map((s) => eio(s.raise) * (1 - eio(s.lower))), wc);
+  const look = t < T.b3 ? lerp(0.5, -1, hump(t, T.b2 + 0.1, T.b3 - 0.1)) : 0.5 * (1 - slump);
+  const bob = 2 * Math.abs(Math.sin(step)) * walking;
+  solver(x, FLOOR - bob, SOLVER_S, {
+    armL, armR, step, look, lookUp,
+    head: 0.13 * eio(shrug) + 0.1 * slump,
+    key: spinAngle(t, 2.6, T.b6 + 0.5, T.b6 + 2.2),
+    gearA: spinAngle(t, 1.6, T.b6 + 0.5, T.b6 + 2.2) + 3 * (A.crack + B.crack),
+  });
+  if (target && ext > 0) {
+    const hl = handAt(1, armR), hx = x + hl[0] * SOLVER_S, hy = FLOOR - bob + hl[1] * SOLVER_S;
+    tongs(hx, hy, target[0], target[1], ext);
+  }
+  withAlpha(win(t, -1, T.b3 + 0.1, 0.3), () => {
+    text('THE SOLVER', S0 + 0.7, 318, `600 11.5px ${FONT.sans}`, C.ink, 'center', 'middle', 1.4);
+    text('as clever as', S0, 334, `italic 12.5px ${FONT.serif}`, ink(0.72), 'center');
+    text('the world allows', S0, 349, `italic 12.5px ${FONT.serif}`, ink(0.72), 'center');
+  });
+
+  // its thought at the Counterfoil exhibit: noise, and a question mark
+  withLayer(win(t, c0 + 1.15, T.b6 + 0.35, 0.3), () => {
+    const bx = 704, by = 298, bw = 76, bh = 42, f = 'rgba(251,246,234,0.97)';
+    shadowOn(2, 3, 0.14); fillRR(bx, by, bw, bh, 12, f); shadowOff();
+    fillRR(bx, by, bw, bh, 12, null, ink(0.4), 0.9);
+    circle(bx + 44, by + bh + 9, 3.6, f, ink(0.4), 0.9);
+    circle(bx + 51, by + bh + 20, 2.4, f, ink(0.4), 0.9);
+    ctx.save(); ctx.translate(bx + 9, by + 10); noiseCard(36, 22, 41 + (Math.floor(t * 4) % 3), { sealed: false }); ctx.restore();
+    text('?', bx + 60, by + bh / 2 + 1, `600 24px ${FONT.serif}`, C.vermilion, 'center');
+  });
+
+  // ------------------------------------------------------ notes and the closing card
+  NOTES.forEach(([a, b, s]) => {
+    const k = a < 0 ? 1 - seg(t, b - 0.25, b) : win(t, a, b, 0.3);
+    withAlpha(k, () => text(s, 628, 150, `italic 13.5px ${FONT.serif}`, ink(0.74), 'center'));
+  });
+  // the card leaves before the loop crossfades back to the opening note
+  const card = seg(t, T.b6 + 0.2, T.b6 + 0.6) * (1 - seg(t, end - 0.45, end - 0.05));
+  if (card > 0) assumptions(t, card);
+}
+
+function assumptions(t, k) {
+  const x0 = 346, y0 = 98, w = 584, h = 80;
+  withLayer(k, () => {
+    ctx.save(); ctx.translate(0, (1 - eout(k)) * -10);
+    shadowOn(3, 3, 0.16); fillRR(x0, y0, w, h, 3, C.card); shadowOff();
+    fillRR(x0, y0, w, h, 3, null, ink(0.6), 1);
+    fillRR(x0 + 4, y0 + 4, w - 8, h - 8, 2, null, ink(0.2), 0.6);
+    line(x0 + w / 2, y0 + 14, x0 + w / 2, y0 + h - 14, ink(0.22), 0.8);
+    // pads: the same tape on both reels
+    const tp = new Tape([[x0 + 32, y0 + 41], [x0 + 90, y0 + 41]], 10, 5, 4.4);
+    tp.draw();
+    reelOK(x0 + 30, y0 + 41, 13, { fill: 0.7 });
+    reelOK(x0 + 92, y0 + 41, 13, { fill: 0.7 });
+    text('PRE-SHARED PADS', x0 + 124, y0 + 23, `600 11.5px ${FONT.sans}`, C.ink, 'left', 'middle', 1.4);
+    text('truly random, one for every pair,', x0 + 124, y0 + 42, `italic 12.5px ${FONT.serif}`, ink(0.74));
+    text('delivered in advance', x0 + 124, y0 + 58, `italic 12.5px ${FONT.serif}`, ink(0.74));
+    // validators: three honest, one faulty, popping up one by one
+    const vx = x0 + w / 2 + 28;
+    ['clerk', 'clerk2', 'clerk3', 'clerk4'].forEach((who, i) => {
+      const sc = eback(seg(t, T.b6 + 0.7 + i * 0.1, T.b6 + 1.0 + i * 0.1));
+      if (sc <= 0) return;
+      ctx.save(); ctx.translate(vx + i * 21, y0 + 70); ctx.scale(sc, sc);
+      person(0, 0, 0.38, who, { gray: i === 3 ? 1 : 0 });
+      ctx.restore();
+    });
+    badge(vx + 63 + 10, y0 + 20, 0.55 * eback(seg(t, T.b6 + 1.15, T.b6 + 1.45)), C.vermilion, 'cross');
+    withAlpha(seg(t, T.b6 + 0.75, T.b6 + 1.15), () => {
+      text('FIXED VALIDATORS', vx + 100, y0 + 23, `600 11.5px ${FONT.sans}`, C.ink, 'left', 'middle', 1.4);
+      text('n ≥ 3f + 1, of whom', vx + 100, y0 + 42, `italic 12.5px ${FONT.serif}`, ink(0.74));
+      text('at most f are faulty', vx + 100, y0 + 58, `italic 12.5px ${FONT.serif}`, ink(0.74));
+    });
+    ctx.restore();
+  });
+}
+
+runPlate({ plate: 1, title: 'The five worlds', captions: CAPTIONS, dur: T.dur, reset: T.reset, scene });
+</script>
+</body>
+</html>

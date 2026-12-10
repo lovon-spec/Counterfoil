@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Survey · Sheet II · What stands on what</title>
+<style>html, body { margin: 0; background: #F3ECDD; } canvas { display: block; width: 960px; height: 540px; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>window.PLATE = { H: 540, FPS: 30 };</script>
+<script src="../engine.js"></script>
+<script src="kit.js"></script>
+<script src="world.js"></script>
+<script>
+'use strict';
+// Sheet II. The survey itself. First the town, then the ground is opened under
+// it: the standard locks, the bet each one stands on, and the unsurveyed
+// depths below. Then a walk along the section, one kind of ground at a time.
+
+const T = { b2: 6.2, b3: 12.4, b4: 18.6, b5: 25.0, b6: 32.4, b7: 40.0, b8: 47.6, b9: 54.6, dur: 61.0 };
+const CAPTIONS = [
+  [0, 'On the surface are the things you use: websites, messages, bank cards, software updates, coins.'],
+  [T.b2, 'Each is held shut by a few standard locks, the same handful the world over.'],
+  [T.b3, 'And each lock stands on a bet: that one kind of puzzle will stay hard.'],
+  [T.b4, 'Nobody has dug to the bottom. No one has proved that any of these puzzles must be hard.'],
+  [T.b5, 'Factoring carries RSA, from 1977: software updates, four in ten website certificates, passports, older encrypted mail.'],
+  [T.b6, 'Elliptic curves carry the key exchange behind nearly all web traffic and chats, passkeys, and every Bitcoin and Ethereum wallet.'],
+  [T.b7, 'Hashes and ciphers do the heavy lifting everywhere. AES scrambles the data; SHA-2 fingerprints it, and mines Bitcoin.'],
+  [T.b8, 'Lattices and codes are new ground, opened for a reason we will come to. Most web browsing already leans on it as well.'],
+  [T.b9, 'And across a gap, on a different kind of ground, stands one small building. We will come back to it.'],
+];
+
+const SIDE = { y: 70, z: 0.84 };
+const KEYS = [
+  { t: 0, x: 760, y: -46, z: 0.6 },
+  { t: T.b2 + 1.7, x: 760, y: 14, z: 0.6, from: T.b2 - 0.2 },
+  { t: T.b3 + 1.7, x: 760, y: 62, z: 0.6, from: T.b3 - 0.2 },
+  { t: T.b4 + 1.5, x: 760, y: 84, z: 0.6, from: T.b4 - 0.2 },
+  { t: T.b5 + 1.6, x: 250, ...SIDE, from: T.b5 - 0.3 },
+  { t: T.b6 + 1.6, x: 430, ...SIDE, from: T.b6 - 0.3 },
+  { t: T.b7 + 1.8, x: 1250, ...SIDE, from: T.b7 - 0.3 },
+  { t: T.b8 + 1.8, x: 730, ...SIDE, from: T.b8 - 0.3 },
+  { t: T.b9 + 2.0, x: 1040, y: 62, z: 0.52, from: T.b9 - 0.3 },
+  { t: T.dur, x: 1100, y: 62, z: 0.52 },
+];
+const ORDER = ['mail', 'bank', 'updates', 'wallets', 'web', 'chat', 'site', 'pit', 'mining', 'disks', 'house'];
+// what each stop on the walk lights up: [beat start, beat end, ground, [building, locks]...]
+const STOPS = [
+  [T.b5, T.b6, ['fact'], [['mail', ['rsa']], ['bank', ['rsa']], ['updates', ['rsa']], ['web', ['rsa']]]],
+  [T.b6, T.b7, ['curve'], [['wallets', ['ecdsa']], ['web', ['ecdh', 'ecdsa']], ['chat', ['ecdh', 'ecdsa']], ['updates', ['ecdsa']], ['bank', ['ecdsa']], ['mail', ['ecdh']]]],
+  [T.b7, T.b8, ['hash', 'ciph'], [['mining', ['sha2']], ['disks', ['aes', 'chacha', 'sha2']], ['wallets', ['sha2', 'sha3']], ['web', ['aes', 'sha2']], ['chat', ['aes', 'sha2']]]],
+  [T.b8, T.b9, ['latt', 'code'], [['web', ['mlkem']], ['chat', ['mlkem']]]],
+];
+
+function scene(t) {
+  const st = worldState();
+  // the town arrives, one building at a time
+  ORDER.forEach((id, i) => { st.app[id] = { show: seg(t, 0.25 + i * 0.3, 0.8 + i * 0.3) }; });
+  // the ground opens in three cuts
+  st.cut = lerp(lerp(lerp(0, SOIL_B + 6, eio(seg(t, T.b2, T.b2 + 1.6))), ROCK_B + 10, eio(seg(t, T.b3, T.b3 + 1.6))), DEEP_B + 60, eio(seg(t, T.b4, T.b4 + 1.4)));
+  st.links = seg(t, T.b2 + 0.6, T.b2 + 1.6);
+  st.pierLabels = seg(t, T.b2 + 1.2, T.b2 + 1.8);
+  st.blockLabels = seg(t, T.b3 + 1.0, T.b3 + 1.6);
+  st.deepLabel = seg(t, T.b4 + 0.9, T.b4 + 1.5);
+  // beat 2: one building's conduits light up, to show how to read them
+  const demo = win(t, T.b2 + 2.0, T.b3 - 0.3, 0.9);
+  if (demo > 0) { lightLinks(st, 'web', eio(seg(t, T.b2 + 2.0, T.b2 + 3.4)) * (t < T.b3 - 1.2 ? 1 : demo)); st.app.web.hi = demo; }
+  // beat 3: each kind of ground is named in turn
+  BLOCKS.filter((b) => b.id !== 'old').forEach((b, i) => { const k = hump(t, T.b3 + 1.7 + i * 0.42, T.b3 + 2.9 + i * 0.42); if (k > 0) st.block[b.id] = { hi: k }; });
+  // the walk
+  for (const [a, b, ground, uses] of STOPS) {
+    const k = win(t, a + 0.9, b - 0.2, 0.7);
+    if (k <= 0) continue;
+    focusBlocks(st, ground, 0.8 * k);
+    focusApps(st, uses.map(([id]) => id), 0.75 * k);
+    uses.forEach(([id, locks], i) => {
+      lightLinks(st, id, eio(seg(t, a + 1.5 + i * 0.25, a + 2.7 + i * 0.25)) * (t > b - 0.9 ? k : 1), locks);
+      st.app[id] = { ...st.app[id], sub: k };
+      for (const s of locks) st.scheme[s] = { hi: k * 0.9 };
+    });
+  }
+  // beat 9: the building across the gap
+  const far = seg(t, T.b9 + 2.2, T.b9 + 3.0);
+  if (far > 0) st.app.house = { ...st.app.house, hi: far * (0.6 + 0.4 * Math.sin(t * 3)) };
+  drawWorld(camAt(t, KEYS), st, t);
+}
+
+runSheet({
+  sheet: 2, title: 'What stands on what', captions: CAPTIONS, dur: T.dur, mood: 'survey', scene,
+  cues: [[T.b2 + 0.2, 'rise'], [T.b3 + 0.2, 'rise'], [T.b4 + 0.2, 'thud'], [T.b9 + 2.2, 'chime']],
+});
+</script>
+</body>
+</html>
