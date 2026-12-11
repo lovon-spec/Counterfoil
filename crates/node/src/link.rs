@@ -247,6 +247,26 @@ impl Link {
         self.lock().outbox.len()
     }
 
+    /// While the peer is disconnected, drop obsolete messages from the front
+    /// of the outbox (for example consensus rounds already pruned locally).
+    /// When the peer reconnects, `SYNC` carries the new `base`, so it skips
+    /// past them cleanly instead of wasting pad re-sending dead history.
+    pub fn prune_disconnected_front(&self, mut drop_msg: impl FnMut(u8, &[u8]) -> bool) {
+        let mut st = self.lock();
+        if st.conn.is_some() {
+            return;
+        }
+        while let Some(front) = st.outbox.front() {
+            if !drop_msg(front.msg_type, &front.payload) {
+                break;
+            }
+            st.outbox.pop_front();
+            st.base += 1;
+            st.cursor = st.cursor.max(st.base);
+            st.stats.abandoned += 1;
+        }
+    }
+
     /// Pad this side has consumed by sending since the link started.
     pub fn pad_usage(&self) -> PadUsage {
         let st = self.lock();

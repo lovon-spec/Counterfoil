@@ -100,7 +100,7 @@ impl Committee {
         std::fs::create_dir_all(&root).unwrap();
         let sizes = Sizes {
             validator: Geometry { keys: 2, masks: 40_000, enc_bytes: 1 << 20 },
-            client: Geometry { keys: 2, masks: 4_096, enc_bytes: 256 * 1024 },
+            client: Geometry { keys: 2, masks: 16_384, enc_bytes: 256 * 1024 },
         };
         let ids: Vec<AccountId> = accounts.iter().map(|(a, _)| *a).collect();
         // A test stands in for the physical source with a seeded generator.
@@ -363,30 +363,118 @@ fn payments_continue_through_severed_links_and_a_validator_restart() {
     payer.submit(pay(2));
     receipt(&mut payer, pay(2), Outcome::Applied);
 
-    // 3. It starts again from its pads on disk. Its channels resume beyond
-    //    everything used before, and every link is re-established.
+    // 3. It starts again from its pads and persisted state on disk. Its
+    //    channels resume beyond everything used before, every link is
+    //    re-established, and it catches up to the committee via checkpoints.
     let listener = TcpListener::bind(addr).unwrap();
     committee.validators[3] = Some(committee.spawn_validator(3, listener));
     wait_until("validator 3 to reconnect to its peers", || committee.validators[3].as_ref().unwrap().connected_peers() == N - 1);
     payer.submit(pay(3));
     receipt(&mut payer, pay(3), Outcome::Applied);
 
-    // The three validators that never stopped agree on the outcome. (The
-    // restarted one kept its pads but not its ledger; it has no way yet to
-    // catch up, and takes no further part beyond relaying.)
-    wait_until("the payments to reach the ledgers that kept running", || {
-        committee.validators[..3].iter().flatten().all(|v| {
-            let b = v.metrics().balances;
-            b[&payer_account] == 1000 - 4 * (10 + FEE) && b[&payee_account] == 540
-        })
+    // ALL four validators — including the restarted one — must converge to the
+    // exact same ledger state, height and conserved supply.
+    committee.wait_ledgers("the payments to reach all four ledgers, including restarted validator 3", |b| {
+        b[&payer_account] == 1000 - 4 * (10 + FEE) && b[&payee_account] == 540
     });
-    for v in committee.validators[..3].iter().flatten() {
-        let m = v.metrics();
-        assert_eq!((m.total, m.genesis_supply), (1500, 1500));
-    }
+    committee.assert_supply(1500, 4 * FEE);
+
+    // 4. Prove validator 3 is back as a full consensus participant: stop
+    //    validator 2, so a quorum of three now *requires* validator 3!
+    committee.validators[2].take().unwrap().shutdown();
+    payer.submit(pay(4));
+    receipt(&mut payer, pay(4), Outcome::Applied);
+    committee.wait_ledgers("validator 3 to help finalize a payment after validator 2 stops", |b| {
+        b[&payer_account] == 1000 - 5 * (10 + FEE) && b[&payee_account] == 550
+    });
+    committee.assert_supply(1500, 5 * FEE);
+
     let resent: u64 = committee.live().flat_map(|v| v.link_stats()).map(|(_, s)| s.resent).sum();
     println!("FAULTS {} messages were sent again after reconnecting; no mask or pad byte was used twice", resent);
     // `stop` checks the record of every frame sealed by anyone, including
     // both lives of validator 3.
     committee.stop(vec![payer, payee]);
+}
+
+#[test]
+fn crashed_validator_catches_up_with_escrows_and_full_committee_restarts_from_disk() {
+    let (depositor, beneficiary, arbitrator) = (100, 101, 102);
+    let mut committee = Committee::start("catchup-restart", &[(depositor, 1000), (beneficiary, 500), (arbitrator, 100)]);
+    let mut c_dep = committee.client(depositor);
+    let c_ben = committee.client(beneficiary);
+    let mut c_arb = committee.client(arbitrator);
+    committee.wait_connected(&[&c_dep, &c_ben, &c_arb]);
+
+    // 1. Open an indefinite bond while all four validators are up.
+    let bond = EscrowId { depositor, nonce: 0 };
+    let open = Op::OpenEscrow { from: depositor, beneficiary, arbitrator, amount: 300, fee: FEE, expires_at_round: 0, nonce: 0 };
+    c_dep.submit(open);
+    receipt(&mut c_dep, open, Outcome::Applied);
+    wait_until("bond on all four ledgers", || committee.live().all(|v| v.metrics().escrows.len() == 1));
+
+    // 2. Stop validator 3 and simulate a crash (dirty fence ahead of its round,
+    //    forcing it through the crash-muted + checkpoint catch-up path).
+    let addr3 = committee.addrs[3];
+    let round_before_crash = committee.validators[3].as_ref().unwrap().metrics().round;
+    committee.validators[3].take().unwrap().shutdown();
+    {
+        let state_dir = itl_node::deploy::validator_state_dir(&committee.root, 3);
+        let (mut store, _, _, _) = itl_node::state::StateStore::open(&state_dir).unwrap();
+        // Force a crash-style write-ahead fence (`clean = 0`) past its last round.
+        store.ensure_fence(round_before_crash + 8).unwrap();
+    }
+
+    // 3. While validator 3 is down, open a second escrow, make a payment, and
+    //    let the remaining three validators cross at least one checkpoint boundary.
+    let pay1 = Op::Transfer { from: depositor, to: beneficiary, amount: 50, fee: FEE, nonce: 1 };
+    c_dep.submit(pay1);
+    receipt(&mut c_dep, pay1, Outcome::Applied);
+    let bond2 = EscrowId { depositor, nonce: 2 };
+    let open2 = Op::OpenEscrow { from: depositor, beneficiary, arbitrator, amount: 100, fee: FEE, expires_at_round: 0, nonce: 2 };
+    c_dep.submit(open2);
+    receipt(&mut c_dep, open2, Outcome::Applied);
+    wait_until("live committee to produce a checkpoint past the crash", || {
+        committee.live().all(|v| v.metrics().checkpoint_round > round_before_crash + 8)
+    });
+
+    // 4. Restart crashed validator 3: it must catch up via fingerprint-verified
+    //    checkpoint to the exact balances and both open escrows.
+    let listener3 = TcpListener::bind(addr3).unwrap();
+    committee.validators[3] = Some(committee.spawn_validator(3, listener3));
+    committee.wait_ledgers("crashed validator 3 to catch up to balances", |b| {
+        b[&depositor] == 1000 - 300 - 50 - 100 - 3 * FEE && b[&beneficiary] == 550
+    });
+    wait_until("crashed validator 3 to catch up to both open escrows", || {
+        committee.live().all(|v| v.metrics().escrows.len() == 2)
+    });
+    committee.assert_supply(1600, 3 * FEE);
+
+    // 5. Full-committee clean shutdown and restart from disk!
+    for slot in &mut committee.validators {
+        if let Some(v) = slot.take() {
+            v.shutdown();
+        }
+    }
+    for i in 0..N {
+        let listener = TcpListener::bind(committee.addrs[i]).unwrap();
+        committee.validators[i] = Some(committee.spawn_validator(i as u32, listener));
+    }
+    committee.wait_connected(&[&c_dep, &c_ben, &c_arb]);
+
+    // Immediately after restart, persisted balances and escrows are intact,
+    // and the restarted committee settles a ruling on bond2 cleanly!
+    let ruling = Op::ResolveEscrow { from: arbitrator, escrow_id: bond2, beneficiary_amount: 60, fee: FEE, nonce: 0 };
+    c_arb.submit(ruling);
+    receipt(&mut c_arb, ruling, Outcome::Applied);
+    committee.wait_ledgers("full restarted committee to settle the ruling", |b| {
+        b[&depositor] == 1000 - 300 - 50 - 100 + 40 - 3 * FEE && b[&beneficiary] == 610 && b[&arbitrator] == 100 - FEE
+    });
+    wait_until("only the first bond remains open on all four ledgers", || {
+        committee.live().all(|v| {
+            let e = v.metrics().escrows;
+            e.len() == 1 && e[0].0 == bond
+        })
+    });
+    committee.assert_supply(1600, 4 * FEE);
+    committee.stop(vec![c_dep, c_ben, c_arb]);
 }

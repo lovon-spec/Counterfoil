@@ -23,10 +23,11 @@ accepting side reads the first frame of a new connection, takes the sender
 id from its header to pick the link, and hands the connection over; the
 link's handshake then checks the claim against that party's pad.
 
-Key material lives under one directory (`deploy`):
+Key material and durable state live under one directory (`deploy`):
 
     <root>/validator-<i>/peer-<j>/      pads and fp.key shared with validator j
     <root>/validator-<i>/client-<a>/    pads shared with the client of account a
+    <root>/validator-<i>/state/         durable round fence and ledger snapshots
     <root>/client-<a>/validator-<i>/    the client's copy
 
 `fp.key` is the pair's fingerprint key for reliable broadcast: one nonzero
@@ -44,6 +45,7 @@ one-time pad, byte for byte, or sent in the clear. Inside the body:
 | consensus | 4-byte link number, then the consensus message |
 | request | 4-byte link number, then one ledger operation |
 | notice | 4-byte link number, then one notice |
+| state | 4-byte link number, then one state-transfer message |
 | sync | 32 bytes of link bookkeeping, in the clear |
 
 All encodings are fixed-width little-endian with explicit lengths. Decoders
@@ -58,6 +60,8 @@ and arrives in the clear is refused and counted.
 | `Echo`, `Ready` | always | They carry pairwise fingerprints. Seen in the clear, a fingerprint would leak information about the pair's key. |
 | `Init`, `Content` | yes, in v1 | They carry blocks. Ledger contents stay off the wire, at one pad byte per block byte and recipient. |
 | `Pull`, `Commit`, `Raise`, `Accept` | no | A round number and nothing else. Authenticated only, which saves 13 bytes of pad each. |
+| `StateMsg::Offer`, `StateMsg::Data` | always | `Offer` carries a pairwise fingerprint; `Data` carries a ledger snapshot. |
+| `StateMsg::Query`, `StateMsg::Pull` | no | A round number and nothing else. Authenticated only. |
 | client requests, notices | always | An account's operations and receipts are its own business. |
 
 Leaving blocks in the clear would save pad on a public ledger, since
@@ -97,6 +101,54 @@ blocking `Session` in `itl-pad` cannot read while it writes.
 
 Up to 100,000 unacknowledged messages are held for a peer that is away;
 beyond that the oldest are given up, and the peer is told so on return.
+While a peer is disconnected, consensus messages for rounds already pruned
+locally (`< floor`) are also dropped from the front of its outbox so pad is
+not wasted re-sending dead history when it returns.
+
+## Persistence, checkpoints and state transfer
+
+Each validator persists its non-secret state under `<root>/validator-<i>/state/`:
+
+- **`fence.rec`**: a double-buffered `DurableRecord` holding `[round_fence, clean]`.
+  Before sending any safety-relevant consensus message (`Init`, `Echo`,
+  `Ready`, `Commit`, `Raise`, `Accept`) for a round `>= round_fence`, the
+  fence is durably advanced by 32 rounds (`FENCE_CHUNK`). After an unclean
+  crash (`clean == 0`), consensus stays muted through `round_fence` so it can
+  never equivocate on any round it may have touched before dying.
+- **`snapshot.0` / `snapshot.1`**: two alternating CRC32-checked files storing
+  `last_delivered_round`, `height`, the canonical ledger snapshot (accounts,
+  nonces, open escrows, pending candidates and authorized operations), the
+  validator's accepted client requests (preserving the one-request-per-nonce
+  rule across restarts), and the last 4 checkpoints. Each save writes to the
+  older slot and calls `sync_all`, so a torn write leaves the previous intact
+  snapshot untouched. On clean shutdown, active uncommitted consensus rounds
+  are included and `[max_acted_round, 1]` is committed to `fence.rec` so even
+  a full-committee restart resumes cleanly.
+
+**Checkpoints and catch-up without hashes.** Every validator takes a
+checkpoint at the first committed round in each bucket of 32 rounds
+(`CHECKPOINT_INTERVAL`) and keeps the last 4 (`RETAIN_CHECKPOINTS`). Because
+Simple-IT delivers the same committed round sequence to every honest
+validator and `Ledger::encode_snapshot` is canonical, all honest validators
+produce byte-identical checkpoints.
+
+When a validator sees peer traffic ahead of its delivered log:
+
+1. It broadcasts `StateMsg::Query { after_round }` (authenticated only).
+2. Each peer replies with encrypted `StateMsg::Offer { round, height, fp }`
+   for every retained checkpoint above `after_round`, where `fp` is the
+   pairwise polynomial fingerprint under their shared `fp.key`.
+3. Once at least `f + 1` distinct peers offer the same `(round, height)`, the
+   lagging validator sends `StateMsg::Pull { round }` to *one* offering peer.
+4. When `StateMsg::Data { round, height, data }` arrives, the validator
+   verifies that `data` matches the pairwise fingerprints offered by at least
+   `f + 1` distinct peers (guaranteeing at least one honest peer vouches for
+   those exact bytes) and decodes cleanly into a valid ledger conserving the
+   genesis supply. If the pulled peer sends bogus data or times out, the next
+   offering peer is pulled instead.
+5. On verification, the ledger is replaced, the snapshot is persisted, and
+   consensus jumps to `round` via `Node::install_checkpoint`, retaining any
+   buffered messages for rounds above `round` and rejoining active consensus.
 
 ## Pad cost, measured
 
@@ -141,17 +193,19 @@ party seals and fail if a mask or a pad byte is ever used twice.
   links reconnect, the payment settles.
 - One validator is stopped: the other three are a quorum and payments
   settle, more slowly, because the rounds it should have led time out.
-- It is started again from its pads on disk: its channels resume beyond
-  everything its first life used, and all its links come back.
+- It is started again from its pads and state on disk: its channels resume
+  beyond everything its first life used, all its links come back, it catches
+  up via fingerprint-verified checkpoints to the exact ledger state (balances
+  and open escrows), and it participates in a quorum after another validator
+  is stopped.
+- A simulated crash (dirty write-ahead fence) recovers via muted checkpoint
+  catch-up with open escrows intact, and a full four-validator committee
+  shuts down cleanly, restarts from disk and settles further operations.
 - On a single link cut five times under load, every message arrived exactly
   once and in order, and 144 of 4,100 had to be sent a second time.
 
 ## Limits
 
-- **A restarted validator does not catch up.** It keeps its pads, not its
-  consensus or ledger state, and there is no state transfer. After a restart
-  it reconnects and relays, but takes no part in decisions. Persisting state
-  or transferring it is the next piece of work here.
 - **No deadlines beyond the handshake and writes** (5 seconds each). A peer
   that goes silent without closing its connection is not detected by the
   link; consensus timers cover the consequences.

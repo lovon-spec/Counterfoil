@@ -198,10 +198,9 @@ has the measurements and what an idle committee spends.
 
 - A testnet across machines. Validators already run as separate processes
   over real TCP and pad channels on one machine (`docs/network.md`,
-  `docs/demo.md`).
-- State that survives a validator restart, or state transfer.
+  `docs/demo.md`), persist ledger state and accepted requests across restarts,
+  and catch up via checkpoints that carry balances, nonces, open escrows,
+  pending candidates and authorized operations.
 - Opening accounts after genesis, and how validator fee accounts and the
   minimum fee are set and changed.
 - A supply audit that an outside auditor can check, not just each validator.
-- Checkpoints, so that executed history and consensus state can be dropped.
-  Open escrows are part of the state a checkpoint must carry.

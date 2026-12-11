@@ -20,7 +20,8 @@
 //!   else. They are authenticated only, which saves their 13 bytes of pad.
 //! * Client requests and notices are always encrypted.
 
-use itl_consensus::{Msg, Proposal};
+use crate::state::MAX_CHECKPOINT_BYTES;
+use itl_consensus::{Msg, Proposal, Round};
 use itl_ledger::{Escrow, EscrowId, Notice, Op, Outcome, Reason};
 
 /// Channel message types.
@@ -29,6 +30,8 @@ pub const MSG_CONSENSUS: u8 = 1;
 pub const MSG_SYNC: u8 = 2;
 pub const MSG_REQUEST: u8 = 3;
 pub const MSG_NOTICE: u8 = 4;
+/// State transfer: checkpoint queries, fingerprint offers and snapshot pulls.
+pub const MSG_STATE: u8 = 5;
 
 /// Largest block accepted in a proposal.
 pub const MAX_BLOCK: usize = 1 << 20;
@@ -261,6 +264,88 @@ pub fn decode_notice(bytes: &[u8]) -> Option<Notice> {
     r.finished().then_some(notice)
 }
 
+// ---------------------------------------------------------------------------
+// State transfer (checkpoints)
+// ---------------------------------------------------------------------------
+
+const STATE_QUERY: u8 = 1;
+const STATE_OFFER: u8 = 2;
+const STATE_PULL: u8 = 3;
+const STATE_DATA: u8 = 4;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StateMsg {
+    /// Ask a peer for checkpoint offers strictly above `after_round`.
+    Query { after_round: Round },
+    /// Offer a checkpoint at `(round, height)` with pairwise fingerprint `fp`.
+    Offer { round: Round, height: u64, fp: [u8; 16] },
+    /// Request the full canonical ledger snapshot for `round`.
+    Pull { round: Round },
+    /// Full canonical ledger snapshot in answer to `Pull`.
+    Data { round: Round, height: u64, data: Vec<u8> },
+}
+
+/// `Offer` carries a pairwise fingerprint and `Data` carries ledger state, so
+/// both must travel encrypted. `Query` and `Pull` carry only a round number
+/// and travel authenticated only.
+pub fn state_msg_must_be_encrypted(msg: &StateMsg) -> bool {
+    matches!(msg, StateMsg::Offer { .. } | StateMsg::Data { .. })
+}
+
+pub fn encode_state_msg(msg: &StateMsg) -> Vec<u8> {
+    let mut out = Vec::new();
+    match msg {
+        StateMsg::Query { after_round } => {
+            out.push(STATE_QUERY);
+            out.extend_from_slice(&after_round.to_le_bytes());
+        }
+        StateMsg::Offer { round, height, fp } => {
+            out.push(STATE_OFFER);
+            out.extend_from_slice(&round.to_le_bytes());
+            out.extend_from_slice(&height.to_le_bytes());
+            out.extend_from_slice(fp);
+        }
+        StateMsg::Pull { round } => {
+            out.push(STATE_PULL);
+            out.extend_from_slice(&round.to_le_bytes());
+        }
+        StateMsg::Data { round, height, data } => {
+            out.push(STATE_DATA);
+            out.extend_from_slice(&round.to_le_bytes());
+            out.extend_from_slice(&height.to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(data);
+        }
+    }
+    out
+}
+
+pub fn decode_state_msg(bytes: &[u8]) -> Option<StateMsg> {
+    let mut r = Reader { bytes, at: 0 };
+    let msg = match r.u8()? {
+        STATE_QUERY => StateMsg::Query { after_round: r.u64()? },
+        STATE_OFFER => {
+            let round = r.u64()?;
+            let height = r.u64()?;
+            let fp = r.take(16)?.try_into().expect("16 bytes");
+            StateMsg::Offer { round, height, fp }
+        }
+        STATE_PULL => StateMsg::Pull { round: r.u64()? },
+        STATE_DATA => {
+            let round = r.u64()?;
+            let height = r.u64()?;
+            let len = r.u32()? as usize;
+            if len > MAX_CHECKPOINT_BYTES {
+                return None;
+            }
+            let data = r.take(len)?.to_vec();
+            StateMsg::Data { round, height, data }
+        }
+        _ => return None,
+    };
+    r.finished().then_some(msg)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,5 +438,24 @@ mod tests {
         }
         assert_eq!(outcome_from(8), None);
         assert_eq!(decode_notice(&[9]), None);
+    }
+
+    #[test]
+    fn state_messages_round_trip_strictly_and_enforce_encryption() {
+        let msgs = [
+            StateMsg::Query { after_round: 0 },
+            StateMsg::Query { after_round: 128 },
+            StateMsg::Offer { round: 64, height: 12, fp: [5; 16] },
+            StateMsg::Pull { round: 64 },
+            StateMsg::Data { round: 64, height: 12, data: b"snapshot-bytes".to_vec() },
+        ];
+        for msg in &msgs {
+            strict(&encode_state_msg(msg), decode_state_msg, msg);
+        }
+        assert!(!state_msg_must_be_encrypted(&msgs[0]));
+        assert!(state_msg_must_be_encrypted(&msgs[2]));
+        assert!(!state_msg_must_be_encrypted(&msgs[3]));
+        assert!(state_msg_must_be_encrypted(&msgs[4]));
+        assert_eq!(decode_state_msg(&[99, 0, 0, 0, 0, 0, 0, 0, 0]), None);
     }
 }

@@ -110,6 +110,7 @@ impl ValidatorNode {
                     let ledger = self.app.ledger();
                     ctx.output(Seen::State { balances: ledger.balances(), escrowed: ledger.escrowed(), total: ledger.total() });
                 }
+                Output::Committed { .. } => {}
             }
         }
         let block = self.block(ctx.me());

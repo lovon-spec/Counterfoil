@@ -167,14 +167,38 @@ building it, open to change:
 - An idle leader waits before proposing an empty block (`idle_delay_ms`).
   An idle committee still spends pad on every round.
 - Consensus state below 256 rounds under the delivered log is pruned.
-- A restarted validator reconnects but does not catch up; nothing but pads
-  is persisted yet.
+- A restarted validator reconnects and catches up from persisted state and
+  checkpoints (see D14).
+
+## D14. Validator persistence, checkpoints and state transfer (implemented)
+
+Design in `docs/network.md`. Choices made in implementation, open to change:
+
+- Durable state lives under `<root>/validator-<i>/state/`: a write-ahead
+  consensus round fence (`fence.rec`, double-buffered `DurableRecord`) and
+  two alternating CRC32-checked snapshots (`snapshot.0`, `snapshot.1`).
+- Before sending any safety-relevant consensus message (`Init`, `Echo`,
+  `Ready`, `Commit`, `Raise`, `Accept`) for a round at or beyond the fence,
+  the fence advances durably by `FENCE_CHUNK = 32` rounds. After a crash,
+  consensus stays muted through the fence so the validator cannot equivocate.
+  On clean shutdown, active uncommitted rounds are saved in the snapshot and
+  the fence is marked clean so even a full-committee restart resumes without
+  stalling.
+- Every validator takes a canonical checkpoint at the first committed round
+  in each bucket of `CHECKPOINT_INTERVAL = 32` rounds (keeping the last 4),
+  driven by `Output::Committed` from consensus. Because every honest
+  validator observes the same committed chain and `Ledger::encode_snapshot`
+  is canonical, honest validators produce byte-identical checkpoints.
+- Catch-up uses `MSG_STATE` (`Query`, `Offer`, `Pull`, `Data`) without
+  cryptographic hashes: peers reply to `Query` with pairwise fingerprints
+  (`Offer`, encrypted); the lagging validator pulls full bytes (`Data`,
+  encrypted) from *one* peer once `f + 1` peers offer the same `(round,
+  height)` and accepts it only if at least `f + 1` offering peers' pairwise
+  fingerprints match and the snapshot passes ledger/supply validation. On
+  mismatch or timeout it pulls the next offering peer.
 
 ## Open
 
-- Consensus over a real network: acknowledged delivery or resending, where
-  fingerprint keys live in the pad, checkpoints and catch-up. See the open
-  points in `docs/consensus.md`.
 - Client inputs through validator-generated masks instead of client-dealt VSS.
   Needed from M5.
 - Storage medium for pads. Overwriting does not erase on flash or on

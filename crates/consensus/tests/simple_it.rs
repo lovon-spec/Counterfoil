@@ -55,6 +55,7 @@ fn apply(outputs: Vec<Output>, ctx: &mut Ctx<Wire, Delivered>) {
             Output::Send { to, msg } => ctx.send(to as NodeId, Wire(msg)),
             Output::SetTimer { round, after } => ctx.set_timer(after, round),
             Output::Deliver { round, block } => ctx.output((round, block)),
+            Output::Committed { .. } => {}
         }
     }
 }

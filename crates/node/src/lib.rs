@@ -22,6 +22,7 @@ pub mod client;
 pub mod config;
 pub mod deploy;
 pub mod link;
+pub mod state;
 pub mod validator;
 pub mod wire;
 

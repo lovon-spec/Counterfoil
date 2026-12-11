@@ -35,6 +35,7 @@ fn start_validator(binary: &Path, dir: &Path) -> (std::process::Child, BufReader
 }
 
 /// The validator must exit with status 0 and print its `final` line.
+#[cfg(unix)]
 fn expect_clean_exit(mut child: std::process::Child, out: BufReader<std::process::ChildStdout>) {
     let deadline = Instant::now() + Duration::from_secs(20);
     let status = loop {
@@ -67,10 +68,12 @@ fn the_demo_runs_and_the_validator_stops_cleanly() {
         "EscrowClosed 400 / 600 by court",
         "Step 3. validator-3 crashes",
         "bob 1150 -> 1042, alice 742 -> 842",
-        "stopped when asked, each with exit status 0",
-        "consumed bytes are zero in the pad files of 37 links",
+        "Step 4. validator-3 restarts from disk and catches up via checkpoints",
+        "all four validators agree on balances and supply",
+        "all four stopped when asked, each with exit status 0",
+        "consumed bytes are zero in the pad files of 44 links",
         "alice 842, bob 1042, custodian 4584, court 92",
-        "6600 at genesis = 6560 in accounts + 40 in fees + 0 in escrow",
+        "6600 at genesis = 6560 in accounts + 40 in fees + 0 in escrow, on all four ledgers",
         "All checks passed.",
     ] {
         assert!(stdout.contains(expected), "missing `{expected}` in:\n{stdout}");
@@ -84,7 +87,7 @@ fn the_demo_runs_and_the_validator_stops_cleanly() {
             .filter(|l| l.trim_start().starts_with("validator-") && l.contains("process "))
             .filter_map(|l| l.split("process ").nth(1)?.split(' ').next())
             .collect();
-        assert_eq!(pids.len(), 5, "four started, one reported killed:\n{stdout}");
+        assert_eq!(pids.len(), 6, "four started, one reported killed, one restarted:\n{stdout}");
         for pid in pids {
             assert!(!is_running(pid), "validator process {pid} is still running");
         }
@@ -98,12 +101,27 @@ fn the_demo_runs_and_the_validator_stops_cleanly() {
     assert!(!again.status.success());
     assert!(String::from_utf8_lossy(&again.stdout).contains("exists and is not empty"));
 
-    // One validator on its own, from the pads the demo left: it resumes
-    // from disk, and stops cleanly when its standard input closes...
+    // One validator on its own, from the pads and persisted state the demo
+    // left: it resumes from disk with its persisted balances intact, and stops
+    // cleanly when its standard input closes...
     let validator = demo().with_file_name(format!("counterfoil-validator{}", std::env::consts::EXE_SUFFIX));
     let (mut child, out) = start_validator(&validator, &dir);
     drop(child.stdin.take());
-    expect_clean_exit(child, out);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the validator did not stop");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success(), "{status}");
+    let lines: Vec<String> = out.lines().map_while(Result::ok).collect();
+    assert!(lines.last().is_some_and(|l| l.starts_with("final id=0 links=")), "{:?}", lines.last());
+    assert!(
+        lines.iter().any(|l| l.starts_with("status ") && l.contains("100:842") && l.contains("101:1042")),
+        "restarted validator did not preserve its persisted balances:\n{lines:?}"
+    );
 
     // ...and on SIGTERM and SIGINT.
     #[cfg(unix)]
